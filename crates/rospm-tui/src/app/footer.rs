@@ -24,6 +24,7 @@ pub(super) fn activate_footer<B: ratatui::backend::Backend + Write>(
     manifest: Option<&Path>,
     browser: &mut Option<logs::Browser>,
     processes: &[rospm_core::run::RunStatus],
+    process_root: &Path,
     dashboard: &mut Option<dashboard::Dashboard>,
     project_lock: &mut Option<WorkspaceLock>,
     install_page: &mut Option<InstallPage>,
@@ -42,7 +43,7 @@ pub(super) fn activate_footer<B: ratatui::backend::Backend + Write>(
     match action {
         view::FooterAction::Logs => {
             *browser = Some(open_logs(
-                dashboard.as_ref(),
+                process_root,
                 install_page.as_ref(),
                 *focused_row,
                 processes,

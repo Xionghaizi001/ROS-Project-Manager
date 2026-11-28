@@ -1,5 +1,7 @@
 //! Real CLI/server transport with mocked host commands; no ROS or sudo required.
 mod common;
+#[path = "common/terminal.rs"]
+mod terminal;
 use common::*;
 use serde_json::Value;
 use std::{
@@ -199,6 +201,99 @@ impl Drop for Worker {
     fn drop(&mut self) {
         self.stop();
         let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn standalone_conda_task_refreshes_attaches_and_cancels_without_a_project() {
+    struct Release(PathBuf);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let _ = fs::write(&self.0, "");
+        }
+    }
+    for action in ["refresh", "attach", "cancel"] {
+        let mut worker = Worker::new(&format!("standalone-conda-{action}"));
+        let release = Release(worker.root.join("conda-release"));
+        worker.stop();
+        fs::remove_file(worker.root.join("rospm.toml")).unwrap();
+        fs::write(worker.root.join("bin/sudo"), "#!/bin/sh\nexit 0\n").unwrap();
+        let conda = worker.root.join("bin/conda");
+        fs::write(
+            &conda,
+            "#!/bin/sh\n[ -f conda-enabled ] || exit 1\n\
+            touch conda-started\n\
+            while [ ! -f conda-release ]; do sleep 0.02; done\n\
+            echo 'conda 25.1.0'\n",
+        )
+        .unwrap();
+        fs::set_permissions(conda, fs::Permissions::from_mode(0o755)).unwrap();
+        worker.runtime = worker.root.join(".rospm/worker/runtime");
+        let isolated = |command: &mut std::process::Command| {
+            command
+                .env("XDG_DATA_HOME", worker.root.join("data"))
+                .env("XDG_CACHE_HOME", worker.root.join("cache"))
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY");
+        };
+        let mut command =
+            worker.command(&["worker", "--runtime", worker.runtime.to_str().unwrap()]);
+        isolated(&mut command);
+        worker.child = Some(
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while UnixStream::connect(worker.runtime.join("worker.sock")).is_err() {
+            assert!(Instant::now() < deadline, "worker startup timed out");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut command = worker.command(&["tui"]);
+        isolated(&mut command);
+        let mut tui = terminal::Terminal::start(command);
+        tui.wait_for("Create project");
+        tui.send(b"\tj\r");
+        tui.wait_for("Miniforge");
+        fs::write(worker.root.join("conda-enabled"), "").unwrap();
+        tui.send(b"i");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !worker.root.join("conda-started").exists() {
+            assert!(Instant::now() < deadline, "Conda task did not start");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let task = fs::read_dir(worker.root.join(".rospm/worker/tasks"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|entry| entry.path().join("snapshot.json").is_file())
+            .unwrap();
+        let id = task.file_name().into_string().unwrap();
+        tui.wait_for("Running");
+        match action {
+            "attach" => tui.send(b"\r"),
+            "cancel" => {
+                tui.send(b"j\r");
+                worker.wait(&id, "cancel_requested");
+                tui.wait_for("Cancellation requested");
+            }
+            _ => (),
+        }
+        fs::write(&release.0, "").unwrap();
+        if action == "attach" {
+            tui.wait_for("Enter ↩");
+            tui.send(b"\r");
+        }
+        let (state, label) = if action == "cancel" {
+            ("cancelled", "Cancelled")
+        } else {
+            ("succeeded", "Succeeded")
+        };
+        worker.wait(&id, state);
+        tui.wait_for(label);
+        assert!(!worker.root.join("rospm.toml").exists());
     }
 }
 

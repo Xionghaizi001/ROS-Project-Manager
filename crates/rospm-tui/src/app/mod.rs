@@ -65,6 +65,7 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
     let mut last_runtime_refresh = Instant::now();
     let mut last_process_refresh = None::<Instant>;
     let mut processes = Vec::new();
+    let mut process_root = std::env::current_dir()?;
     let mut active_processes = 0;
     let mut process_error = None;
     let mut left_press = None;
@@ -105,7 +106,7 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
             {
                 *project_lock = Some(lock_project(&project.root, text)?);
             }
-            if let Some((backend, verbosity)) = runs {
+            if let Some((backend, _)) = runs {
                 if selected == DEBUG_TAB
                     && install_page.is_none()
                     && project.provider == ProviderKind::Native
@@ -120,8 +121,11 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                     project.debug_tools = None;
                     match backend.start_debug(&project.root, &project.manifest, tool) {
                         Ok(DebugStart::Started(process)) => {
-                            install_page =
-                                Some(InstallPage::Run(runs::Page::processes(vec![process], None)));
+                            install_page = Some(InstallPage::Run(runs::Page::processes(
+                                project.root.clone(),
+                                vec![process],
+                                None,
+                            )));
                             focused_row = Some(1);
                         }
                         Ok(DebugStart::Missing { package }) => {
@@ -165,47 +169,59 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                     scroll = 0;
                     last_process_refresh = None;
                 }
-                if let Some(InstallPage::Run(page)) = &mut install_page {
-                    if let Some(id) = page.take_task_attach() {
-                        command_screen(terminal, screen)?;
-                        disable_raw_mode()?;
-                        if let Err(error) = backend.attach_task(&project.root, &id) {
-                            eprintln!("{error:#}");
-                        }
-                        println!("Enter ↩");
-                        io::stdin().read_line(&mut String::new())?;
-                        enable_raw_mode()?;
-                        last_process_refresh = None;
+            }
+        }
+        let root = match &install_page {
+            Some(InstallPage::Run(page)) => page.root(),
+            _ => None,
+        }
+        .or_else(|| dashboard.as_ref().map(|project| project.root.as_path()));
+        if let Some(root) = root.filter(|root| *root != process_root) {
+            process_root = root.to_path_buf();
+            last_process_refresh = None;
+        }
+        if let Some((backend, verbosity)) = runs {
+            if let Some(InstallPage::Run(page)) = &mut install_page {
+                if let Some(id) = page.take_task_attach() {
+                    command_screen(terminal, screen)?;
+                    disable_raw_mode()?;
+                    if let Err(error) = backend.attach_task(&process_root, &id) {
+                        eprintln!("{error:#}");
                     }
-                    if page.dispatch(*backend, project, *verbosity, text) {
-                        install_page = None;
-                        focused_row = first_selectable(Some(project), text, selected, None);
+                    println!("Enter ↩");
+                    io::stdin().read_line(&mut String::new())?;
+                    enable_raw_mode()?;
+                    last_process_refresh = None;
+                }
+                if page.dispatch(*backend, dashboard.as_ref(), *verbosity, text) {
+                    install_page = None;
+                    focused_row = first_selectable(dashboard.as_ref(), text, selected, None);
+                }
+            }
+            if last_process_refresh.is_none_or(|last| last.elapsed() >= Duration::from_millis(400))
+            {
+                processes = backend.foreground();
+                match backend.background(&process_root) {
+                    Ok(background) => {
+                        processes.extend(background);
+                        process_error = None;
+                    }
+                    Err(error) => process_error = Some(format!("{error:#}")),
+                }
+                if let Some(id) = backend.pending_authorization().map(str::to_owned) {
+                    let result = backend.authorize_task(&process_root, &id);
+                    if let Err(error) = result {
+                        process_error = Some(format!("{error:#}"));
                     }
                 }
-                if last_process_refresh
-                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(400))
-                {
-                    processes = backend.foreground();
-                    match backend.background(&project.root) {
-                        Ok(background) => {
-                            processes.extend(background);
-                            process_error = None;
-                        }
-                        Err(error) => process_error = Some(format!("{error:#}")),
-                    }
-                    if let Some(id) = backend.pending_authorization().map(str::to_owned) {
-                        let result = backend.authorize_task(&project.root, &id);
-                        if let Err(error) = result {
-                            process_error = Some(format!("{error:#}"));
-                        }
-                    }
-                    let history = backend.history();
-                    let finished: std::collections::HashSet<_> =
-                        history.iter().map(|process| &process.id).collect();
-                    processes.retain(|process| !finished.contains(&process.id));
-                    let installing = processes
-                        .iter()
-                        .any(|process| process.task && process.exit.is_none());
+                let history = backend.history();
+                let finished: std::collections::HashSet<_> =
+                    history.iter().map(|process| &process.id).collect();
+                processes.retain(|process| !finished.contains(&process.id));
+                let installing = processes
+                    .iter()
+                    .any(|process| process.task && process.exit.is_none());
+                if let Some(project) = dashboard.as_mut() {
                     if project.installing && !installing && process_error.is_none() {
                         if let Some(updated) =
                             dashboard::Dashboard::load(Some(&project.manifest), text)?
@@ -214,17 +230,17 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                         }
                     }
                     project.installing = installing;
-                    processes.extend(history);
-                    processes.sort_by_key(|process| process.exit.is_some());
-                    active_processes = processes
-                        .iter()
-                        .filter(|process| process.exit.is_none())
-                        .count();
-                    if let Some(InstallPage::Run(page)) = &mut install_page {
-                        page.refresh(&processes, process_error.as_deref(), &mut focused_row, text);
-                    }
-                    last_process_refresh = Some(Instant::now());
                 }
+                processes.extend(history);
+                processes.sort_by_key(|process| process.exit.is_some());
+                active_processes = processes
+                    .iter()
+                    .filter(|process| process.exit.is_none())
+                    .count();
+                if let Some(InstallPage::Run(page)) = &mut install_page {
+                    page.refresh(&processes, process_error.as_deref(), &mut focused_row, text);
+                }
+                last_process_refresh = Some(Instant::now());
             }
         }
         if last_runtime_refresh.elapsed() >= Duration::from_secs(1) {
@@ -322,7 +338,7 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                     }
                     if key.code == KeyCode::Char(LOG_KEY) && key.modifiers.is_empty() {
                         browser = Some(open_logs(
-                            dashboard.as_ref(),
+                            &process_root,
                             install_page.as_ref(),
                             focused_row,
                             &processes,
@@ -331,6 +347,7 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                     }
                     if key.code == KeyCode::Char(PROCESS_KEY) && runs.is_some() {
                         install_page = Some(InstallPage::Run(runs::Page::processes(
+                            process_root.clone(),
                             processes.clone(),
                             process_error.clone(),
                         )));
@@ -602,6 +619,7 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                                 ) =>
                         {
                             install_page = Some(InstallPage::Run(runs::Page::processes(
+                                process_root.clone(),
                                 processes.clone(),
                                 process_error.clone(),
                             )));
@@ -643,6 +661,7 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                                 active_manifest.as_deref(),
                                 &mut browser,
                                 &processes,
+                                &process_root,
                                 &mut dashboard,
                                 project_lock,
                                 &mut install_page,
@@ -767,7 +786,7 @@ fn open_project<B: ratatui::backend::Backend + Write>(
 }
 
 fn open_logs(
-    dashboard: Option<&dashboard::Dashboard>,
+    root: &Path,
     install_page: Option<&InstallPage>,
     focused_row: Option<usize>,
     processes: &[rospm_core::run::RunStatus],
@@ -778,9 +797,5 @@ fn open_logs(
             .map(|process| process.id.as_str()),
         _ => None,
     };
-    logs::Browser::new(
-        dashboard.map(|project| project.root.as_path()),
-        processes,
-        preferred,
-    )
+    logs::Browser::new(Some(root), processes, preferred)
 }
