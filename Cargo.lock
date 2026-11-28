@@ -1570,6 +1570,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f5022b5fbf9407086c180e9557be968742d839e68346af7792b8592489732197"
 dependencies = [
  "arrayvec",
+ "log",
  "utf8parse",
  "vte_generate_state_changes",
 ]
