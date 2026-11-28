@@ -272,6 +272,10 @@ impl rospm_tui::RunBackend for Runs {
     fn close_foreground(&mut self) {
         self.shell = None;
         self.foreground.clear();
+        // Dispatched system commands must drain output and report their results before exit.
+        for (_, authorization) in self.authorizations.drain(..) {
+            let _ = authorization.join();
+        }
     }
 
     fn shell(&mut self, root: &Path, manifest: &Path) -> Result<()> {
