@@ -354,6 +354,15 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                         continue;
                     }
                     if let Some(InstallPage::EditText(editor)) = &mut install_page {
+                        if key.code == KeyCode::Char('d')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)
+                        {
+                            if let Some(change) = editor.delete() {
+                                confirmation =
+                                    Some(PendingConfirmation::SaveConfig(Box::new(change)));
+                            }
+                            continue;
+                        }
                         if !matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
                             editor.edit_key(key);
                             continue;

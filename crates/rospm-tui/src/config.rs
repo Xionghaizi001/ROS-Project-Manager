@@ -20,6 +20,10 @@ enum Kind {
     Base,
     Flag,
     Compression,
+    /// The value of the `index`-th variable in `Config::env_keys`.
+    EnvValue(usize),
+    /// A new `[env]` variable typed as `NAME="value"` or `NAME`.
+    EnvNew,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,6 +43,10 @@ pub(super) const NAME: Field = Field {
 const BASE: Field = Field {
     path: &["environment", "native", "ros_base"],
     kind: Kind::Base,
+};
+const ENV_NEW: Field = Field {
+    path: &["env"],
+    kind: Kind::EnvNew,
 };
 const EDITABLE: &[Field] = &[
     NAME,
@@ -82,11 +90,13 @@ const EDITABLE: &[Field] = &[
 pub(super) struct Config {
     source: Rc<str>,
     pub rows: Vec<(Entry, Option<Field>)>,
+    env_keys: Vec<String>,
 }
 
 impl Config {
     pub fn new(source: &str, manifest: &Manifest, text: &Text) -> Self {
         let mut rows = Vec::new();
+        let mut env_keys = Vec::new();
         let native = manifest.environment.provider == ProviderKind::Native;
         match ImDocument::parse(source) {
             Ok(document) => {
@@ -94,6 +104,8 @@ impl Config {
                     rows: Vec::new(),
                     native,
                     text,
+                    env_keys: Vec::new(),
+                    env_end: None,
                 };
                 view.table(document.as_table(), &[]);
                 if native
@@ -122,6 +134,19 @@ impl Config {
                         false,
                     );
                 }
+                let position = view.env_end.unwrap_or_else(|| {
+                    view.heading(source.len(), &["env"]);
+                    source.len()
+                });
+                view.push(
+                    position,
+                    ENV_NEW.path,
+                    text.config.get("env_new").to_owned(),
+                    String::new(),
+                    Some(ENV_NEW),
+                    false,
+                );
+                env_keys = view.env_keys.iter().map(|key| key.to_string()).collect();
                 rows.extend(view.into_rows());
             }
             Err(error) => rows.push((Entry::value(MANIFEST_FILE, error.to_string()), None)),
@@ -129,6 +154,7 @@ impl Config {
         Self {
             source: Rc::from(source),
             rows,
+            env_keys,
         }
     }
 
@@ -141,7 +167,9 @@ impl Config {
             .context("missing ROS distribution")?
             .parse::<RosDistro>()?;
         let choices: Vec<(String, Option<Value>)> = match field.kind {
-            Kind::Name | Kind::List => unreachable!("text fields use a text editor"),
+            Kind::Name | Kind::List | Kind::EnvValue(_) | Kind::EnvNew => {
+                unreachable!("text fields use a text editor")
+            }
             Kind::Distro => RosDistro::ALL
                 .into_iter()
                 .map(|distro| (distro.to_string(), Some(Value::from(distro.as_str()))))
@@ -188,7 +216,22 @@ impl Config {
     pub fn edit_text(&self, field: Field, text: &Text) -> Option<TextEdit> {
         let document = ImDocument::parse(self.source.as_ref()).ok()?;
         let current = item_at(document.as_item(), field.path).and_then(Item::as_value);
+        let mut title = config_labels::field(text, field.path);
+        let mut key = None;
         let value = match field.kind {
+            Kind::EnvValue(index) => {
+                let name = self.env_keys.get(index)?;
+                title = config_labels::field(text, &["env", name]);
+                key = Some(name.clone());
+                item_at(document.as_item(), &["env", name])
+                    .and_then(Item::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            }
+            Kind::EnvNew => {
+                title = format!("{title} / {}", text.config.get("env_new"));
+                String::new()
+            }
             Kind::Name => current
                 .and_then(Value::as_str)
                 .unwrap_or_default()
@@ -213,9 +256,11 @@ impl Config {
             _ => return None,
         };
         Some(TextEdit {
-            title: config_labels::field(text, field.path),
+            title,
             source: Rc::clone(&self.source),
             field,
+            key,
+            exists: text.config.get("env_exists").to_owned(),
             cursor: value.len(),
             value,
             error: None,
@@ -227,6 +272,9 @@ struct ManifestView<'a, 'doc> {
     rows: Vec<(usize, Option<&'doc str>, Entry, Option<Field>)>,
     native: bool,
     text: &'a Text,
+    env_keys: Vec<&'doc str>,
+    /// Position of the last `env` row, where the "new variable" row goes.
+    env_end: Option<usize>,
 }
 
 impl<'doc> ManifestView<'_, 'doc> {
@@ -270,13 +318,19 @@ impl<'doc> ManifestView<'_, 'doc> {
         row.heading = heading;
         row.selectable = field.is_some();
         if row.selectable {
-            let text = matches!(field.map(|field| field.kind), Some(Kind::Name | Kind::List));
+            let text = matches!(
+                field.map(|field| field.kind),
+                Some(Kind::Name | Kind::List | Kind::EnvValue(_) | Kind::EnvNew)
+            );
             row.cells[1] = if text { "✎" } else { "▾" }.into();
         }
         let workspace = match path {
             ["workspaces", name, ..] => Some(*name),
             _ => None,
         };
+        if path.first() == Some(&"env") {
+            self.env_end = Some(self.env_end.map_or(position, |end| end.max(position)));
+        }
         self.rows.push((position, workspace, row, field));
     }
 
@@ -329,7 +383,17 @@ impl<'doc> ManifestView<'_, 'doc> {
             .iter()
             .copied()
             .find(|field| field.path == path)
-            .filter(|field| self.native || !matches!(field.kind, Kind::Base | Kind::Distro));
+            .filter(|field| self.native || !matches!(field.kind, Kind::Base | Kind::Distro))
+            .or_else(|| match path[..] {
+                ["env", key] if value.is_str() => {
+                    self.env_keys.push(key);
+                    Some(Field {
+                        path: ENV_NEW.path,
+                        kind: Kind::EnvValue(self.env_keys.len() - 1),
+                    })
+                }
+                _ => None,
+            });
         let display = match (field.map(|field| field.kind), value.as_str()) {
             (Some(Kind::Base), Some(package)) => base_label(package, self.text),
             (Some(Kind::Compression), Some(value)) => {
@@ -444,6 +508,8 @@ impl Menu {
             label: label.clone(),
             source: Rc::clone(&self.source),
             field: self.field,
+            key: None,
+            exists: None,
             value: value.clone(),
         })
     }
@@ -453,6 +519,10 @@ pub(super) struct TextEdit {
     pub title: String,
     source: Rc<str>,
     field: Field,
+    /// The `[env]` variable whose value is edited.
+    key: Option<String>,
+    /// Error shown when a new variable's name is already declared.
+    exists: String,
     value: String,
     cursor: usize,
     pub error: Option<String>,
@@ -500,20 +570,60 @@ impl TextEdit {
     }
 
     pub fn change(&self) -> Change {
-        let value = if self.field.kind == Kind::List {
-            // Each item is validated by `Manifest::parse` before the file is written.
-            Value::Array(split_list(&self.value).into_iter().collect())
-        } else {
-            Value::from(self.value.as_str())
+        let mut key = self.key.clone();
+        let mut exists = None;
+        // Items and names are validated by `Manifest::parse` before the file is written.
+        let value = match self.field.kind {
+            Kind::List => Value::Array(split_list(&self.value).into_iter().collect()),
+            Kind::EnvNew => {
+                let (name, value) = split_env(&self.value);
+                key = Some(name.to_owned());
+                exists = Some(self.exists.replace("{name}", name));
+                Value::from(value)
+            }
+            _ => Value::from(self.value.as_str()),
         };
         Change {
             title: self.title.clone(),
             label: self.value.clone(),
             source: Rc::clone(&self.source),
             field: self.field,
+            key,
+            exists,
             value: Some(value),
         }
     }
+}
+
+impl TextEdit {
+    /// Removes the edited `[env]` variable; `None` for other fields.
+    pub fn delete(&self) -> Option<Change> {
+        let key = self
+            .key
+            .clone()
+            .filter(|_| matches!(self.field.kind, Kind::EnvValue(_)))?;
+        Some(Change {
+            title: self.title.clone(),
+            label: key.clone(),
+            source: Rc::clone(&self.source),
+            field: self.field,
+            key: Some(key),
+            exists: None,
+            value: None,
+        })
+    }
+}
+
+/// Splits `NAME="value"`, `NAME=value` or `NAME` (empty value) at the first
+/// `=`. Paired outer double quotes are removed; the inner text is kept as is.
+fn split_env(input: &str) -> (&str, &str) {
+    let (name, value) = input.split_once('=').unwrap_or((input, ""));
+    let value = value.trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(value);
+    (name.trim(), value)
 }
 
 /// Splits on ASCII commas outside paired single quotes; a quoted item keeps
@@ -552,10 +662,19 @@ pub(super) struct Change {
     pub label: String,
     pub source: Rc<str>,
     field: Field,
+    /// `[env]` variable name for env fields.
+    key: Option<String>,
+    /// Set for a new variable: the error when `key` already exists.
+    exists: Option<String>,
     value: Option<Value>,
 }
 
 impl Change {
+    /// Whether this removes an `[env]` variable.
+    pub fn deletes(&self) -> bool {
+        self.key.is_some() && self.value.is_none()
+    }
+
     pub fn requires_apply(&self) -> bool {
         matches!(self.field.kind, Kind::Distro | Kind::Base)
     }
@@ -602,7 +721,15 @@ impl Change {
                 update(&mut document, BASE.path, Some(package))?;
             }
         }
-        update(&mut document, self.field.path, self.value)?;
+        if let Some(key) = &self.key {
+            let path = ["env", key.as_str()];
+            if let Some(exists) = &self.exists {
+                anyhow::ensure!(item_at(document.as_item(), &path).is_none(), "{exists}");
+            }
+            update(&mut document, &path, self.value)?;
+        } else {
+            update(&mut document, self.field.path, self.value)?;
+        }
         Ok(document.to_string())
     }
 }

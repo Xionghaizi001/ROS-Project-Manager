@@ -33,6 +33,7 @@ pub(crate) enum FooterAction {
     ScanProjects,
     RescanProjects,
     Confirm(bool),
+    DeleteEnv,
 }
 
 pub(crate) fn footer_items(
@@ -41,11 +42,16 @@ pub(crate) fn footer_items(
     has_project: bool,
     text: &Text,
 ) -> Vec<(String, FooterAction)> {
-    if matches!(install_page, Some(InstallPage::EditText(_))) {
-        return vec![
-            (text.config.get("save_name").to_owned(), FooterAction::Open),
-            (text.confirm_cancel.clone(), FooterAction::Back),
-        ];
+    if let Some(InstallPage::EditText(editor)) = install_page {
+        let mut items = vec![(text.config.get("save_name").to_owned(), FooterAction::Open)];
+        if editor.delete().is_some() {
+            items.push((
+                text.config.get("env_delete").to_owned(),
+                FooterAction::DeleteEnv,
+            ));
+        }
+        items.push((text.confirm_cancel.clone(), FooterAction::Back));
+        return items;
     }
     if matches!(install_page, Some(InstallPage::CliHelp)) {
         return vec![

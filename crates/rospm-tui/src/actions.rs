@@ -53,7 +53,7 @@ pub(super) enum PendingConfirmation {
 
 impl PendingConfirmation {
     pub(super) fn requires_confirmation(&self) -> bool {
-        !matches!(self, Self::SaveConfig(change) if !change.requires_apply())
+        !matches!(self, Self::SaveConfig(change) if !change.requires_apply() && !change.deletes())
     }
 
     pub(super) fn prompt(&self, text: &Text) -> String {
@@ -65,6 +65,10 @@ impl PendingConfirmation {
             Self::AddProjectConda { name, .. } => {
                 text.confirm_project_conda.replace("{name}", name)
             }
+            Self::SaveConfig(change) if change.deletes() => text
+                .config
+                .get("env_delete_confirm")
+                .replace("{name}", &change.label),
             Self::SaveConfig(change) => text
                 .config
                 .get("apply")

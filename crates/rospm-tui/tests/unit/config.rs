@@ -56,6 +56,8 @@ fn config_use_readable_labels_and_group_colcon_by_workspace() {
             ("Workspace path", "tools"),
             ("colcon mixins", "release"),
             ("Editor integration", ""),
+            ("Environment variables", ""),
+            ("New", ""),
         ]
     );
 }
@@ -216,5 +218,132 @@ fn quoted_list_items_keep_their_commas() {
             Manifest::parse(&updated, Path::new(MANIFEST_FILE)).is_err(),
             "{input}"
         );
+    }
+}
+
+fn type_text(editor: &mut TextEdit, input: &str) {
+    editor.edit_key(KeyEvent::from(KeyCode::End));
+    for _ in 0..64 {
+        editor.edit_key(KeyEvent::from(KeyCode::Backspace));
+    }
+    for ch in input.chars() {
+        editor.edit_key(KeyEvent::from(KeyCode::Char(ch)));
+    }
+}
+
+fn env_field(config: &Config, label: &str) -> Field {
+    config
+        .rows
+        .iter()
+        .find(|(row, _)| row.cells[0] == label)
+        .and_then(|(_, field)| *field)
+        .unwrap()
+}
+
+#[test]
+fn env_variables_can_be_created_by_name_or_assignment_and_then_edited() {
+    let text = Text::default();
+    for (contents, input, expected) in [
+        (INLINE.to_owned(), "ROS_DOMAIN_ID=\"42\"", "42"),
+        (
+            format!("{INLINE}\n[env]\nA = \"1\" # env note\n"),
+            " B = x y ",
+            "x y",
+        ),
+        (format!("env = {{ A = \"1\" }}\n{INLINE}"), "B", ""),
+        (format!("{INLINE}\n[env]\n"), "B=\"a=\"b\"\"", "a=\"b\""),
+    ] {
+        let config = config(&contents);
+        let mut editor = config.edit_text(env_field(&config, "New"), &text).unwrap();
+        type_text(&mut editor, input);
+        let change = editor.change();
+        assert!(!change.requires_apply());
+        let updated = change.edit().unwrap();
+        let manifest = Manifest::parse(&updated, Path::new(MANIFEST_FILE)).unwrap();
+        let (name, value) = manifest.env.last().unwrap();
+        assert_eq!(
+            (name.as_str(), value.as_str()),
+            (input.split('=').next().unwrap().trim(), expected),
+            "{input}"
+        );
+        if contents.contains("# env note") {
+            assert!(updated.contains("A = \"1\" # env note"), "{updated}");
+        }
+
+        // The saved variable is listed after the existing ones, before "New", and its value is editable.
+        let config = self::config(&updated);
+        let labels: Vec<_> = config
+            .rows
+            .iter()
+            .map(|(row, _)| row.cells[0].as_str())
+            .collect();
+        let at = labels.iter().position(|label| label == name).unwrap();
+        assert_eq!(labels[at + 1], "New");
+        let mut editor = config.edit_text(env_field(&config, name), &text).unwrap();
+        assert_eq!(editor.title, *name);
+        assert_eq!(editor.input().0, value);
+        type_text(&mut editor, "v2");
+        let updated = editor.change().edit().unwrap();
+        let manifest = Manifest::parse(&updated, Path::new(MANIFEST_FILE)).unwrap();
+        assert_eq!(manifest.env[name.as_str()], "v2");
+    }
+
+    let config = config(&format!("{INLINE}\n[env]\nA = \"1\"\n"));
+    let new = env_field(&config, "New");
+    let mut editor = config.edit_text(new, &text).unwrap();
+    type_text(&mut editor, "A=2");
+    let error = editor.change().edit().unwrap_err().to_string();
+    assert!(error.contains("A already exists"), "{error}");
+    for bad in ["", "1BAD", "A B=1", "AMENT_PREFIX_PATH=/x", "X;curl=1"] {
+        type_text(&mut editor, bad);
+        let updated = editor.change().edit().unwrap();
+        assert!(
+            Manifest::parse(&updated, Path::new(MANIFEST_FILE)).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn env_variables_are_deleted_from_the_footer_after_confirmation() {
+    let text = Text::default();
+    let footer = |editor: TextEdit| {
+        let page = crate::InstallPage::EditText(editor);
+        crate::view::footer_items(Some(&page), crate::navigation::CONFIG_TAB, true, &text)
+            .into_iter()
+            .any(|(_, action)| action == crate::view::FooterAction::DeleteEnv)
+    };
+    for contents in [
+        format!("{INLINE}\n[env]\nA = \"1\" # env note\nB = \"2\"\n"),
+        format!("env = {{ A = \"1\", B = \"2\" }}\n{INLINE}"),
+        format!("env.A = \"1\"\nenv.B = \"2\"\n{INLINE}"),
+    ] {
+        let config = config(&contents);
+        let editor = config.edit_text(env_field(&config, "A"), &text).unwrap();
+        let change = editor.delete().unwrap();
+        assert!(change.deletes());
+        let pending = crate::actions::PendingConfirmation::SaveConfig(Box::new(change));
+        assert!(pending.requires_confirmation());
+        assert!(
+            pending.prompt(&text).contains(" A "),
+            "{}",
+            pending.prompt(&text)
+        );
+        let crate::actions::PendingConfirmation::SaveConfig(change) = pending else {
+            unreachable!()
+        };
+        let updated = change.edit().unwrap();
+        let manifest = Manifest::parse(&updated, Path::new(MANIFEST_FILE)).unwrap();
+        assert_eq!(manifest.env.keys().collect::<Vec<_>>(), ["B"], "{updated}");
+        assert!(!updated.contains("env note"));
+        assert!(footer(editor));
+    }
+
+    // Only existing variables can be deleted.
+    let config = config(INLINE);
+    for field in [env_field(&config, "New"), NAME] {
+        let editor = config.edit_text(field, &text).unwrap();
+        assert!(editor.delete().is_none());
+        assert!(!footer(editor));
     }
 }

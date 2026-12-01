@@ -173,6 +173,13 @@ pub(super) fn activate_footer<B: ratatui::backend::Backend + Write>(
             *scroll = 0;
             *focused_row = first_selectable(dashboard.as_ref(), text, *selected, None);
         }
+        view::FooterAction::DeleteEnv => {
+            if let Some(InstallPage::EditText(editor)) = install_page {
+                *confirmation = editor
+                    .delete()
+                    .map(|change| PendingConfirmation::SaveConfig(Box::new(change)));
+            }
+        }
         view::FooterAction::Quit => return Ok(true),
     }
     Ok(false)

@@ -21,6 +21,13 @@ const LABELS: &[(&str, &str)] = &[
     ("target_replace", "Package replacements"),
     ("target_exclude", "Excluded packages"),
     ("env", "Environment variables"),
+    ("env_new", "New"),
+    ("env_delete", "Ctrl+D Delete variable"),
+    (
+        "env_delete_confirm",
+        "Delete environment variable {name} and save the manifest?",
+    ),
+    ("env_exists", "Environment variable {name} already exists."),
     ("editor", "Editor integration"),
     ("export", "Export"),
     ("schema_version", "Manifest version"),
