@@ -30,7 +30,7 @@
 | `build.conda.managed` | `python` 数字字符串 `major.minor[.patch]`；`channels` 字符串[]，至少一个非 `nodefaults` 项，不允许空白、前后空白、前导 `-`、NUL 或换行；`environment_file?`、`lock_file?` 路径，非空白且无 NUL。锁路径默认 `conda-{platform}.lock`，多平台的自定义路径必须含 `{platform}` |
 | `workspaces.<name>` | `path` 路径；`sources?` 路径；`underlays?` 字符串[]；`colcon?` 子表。至少一个 workspace；underlay 必须存在，不能自引用或形成环；拓扑排序的并列项按声明顺序处理 |
 | `workspaces.<name>.colcon` | `defaults?` 路径；`mixins?`、`build_args?` 字符串[] |
-| `dependencies` | `apt?`、`pip?` 字符串[]；`rosdep?` 子表。pip 仅记录，不由 apply 安装 |
+| `dependencies` | `apt?`、`pip?` 字符串[]；`rosdep?` 子表。pip 仅记录，不由 apply 安装；apt 包名与 pip 依赖的字符限制见 spec §2.2 |
 | `dependencies.rosdep` | `enabled?` 布尔，默认 **true**；`skip_keys?`、`extra_sources?` 字符串[] |
 | `target.<platform>` | 平台必须列于 project；`dependencies?`、`exclude?` 子表，各仅含 `apt?` 字符串[]；`replace?` 为包名到包名的字符串映射 |
 | `env` | 环境变量名到字符串的映射；名称为 `[A-Za-z_][A-Za-z0-9_]*`，禁止 `AMENT_PREFIX_PATH` / `COLCON_PREFIX_PATH` |

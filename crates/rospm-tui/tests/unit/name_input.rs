@@ -8,8 +8,13 @@ fn name_input_stays_inside_the_border_with_a_visible_cursor() {
         ..Text::default()
     };
     let name = "项目名称".repeat(12);
-    let editor = crate::config::Config::default().edit_name(&name, &text);
-    let page = InstallPage::EditName(editor);
+    let source = format!("schema_version = 1\nenvironment.provider = 'native'\n[project]\nname = '{name}'\nros_distro = 'jazzy'\nplatforms = ['linux-x86_64']\n[workspaces.main]\npath = '.'\n");
+    let path = std::path::Path::new(rospm_core::manifest::MANIFEST_FILE);
+    let manifest = rospm_core::manifest::Manifest::parse(&source, path).unwrap();
+    let editor = crate::config::Config::new(&source, &manifest, &text)
+        .edit_text(crate::config::NAME, &text)
+        .unwrap();
+    let page = InstallPage::EditText(editor);
     let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
     terminal
         .draw(|frame| {

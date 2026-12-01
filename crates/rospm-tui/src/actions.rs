@@ -270,7 +270,7 @@ pub(super) fn execute_pending_confirmation<B: ratatui::backend::Backend + Write>
                     *install_page = None;
                 }
                 Err(error) => {
-                    if let Some(InstallPage::EditName(editor)) = install_page {
+                    if let Some(InstallPage::EditText(editor)) = install_page {
                         editor.error = Some(format!("{error:#}"));
                     } else {
                         *install_page = Some(InstallPage::Detail {

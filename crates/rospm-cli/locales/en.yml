@@ -546,6 +546,7 @@ package_xml:
 manifest:
   verify_command_invalid: "build.verify commands must be non-empty and must not contain NUL"
   apt_name_invalid: "%{field}: `%{name}` is not a valid apt package name (lowercase letters, digits and + . -, starting with a letter or digit)"
+  pip_requirement_invalid: "dependencies.pip: `%{name}` is not a valid pip requirement (a package name with optional [extras] and version specifiers; no paths, URLs or options)"
   conda_selector_required: "build.conda must set exactly one of name or prefix or the managed table"
   conda_python_invalid: "build.conda.managed.python must be a numeric major.minor or major.minor.patch version"
   conda_channels_invalid: "build.conda.managed.channels must list at least one non-empty channel, without leading/trailing whitespace, NUL or newlines"

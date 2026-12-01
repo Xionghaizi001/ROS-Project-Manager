@@ -32,6 +32,16 @@ pub fn is_apt_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"+.-".contains(&c))
 }
 
+/// A PyPI requirement limited to `name[extras]` plus version specifiers.
+/// URLs, paths (`../x`, `/x`, `file:`), `@` direct references, markers and
+/// leading `-` options are refused because pip would treat them as sources.
+pub fn is_pip_requirement(requirement: &str) -> bool {
+    requirement.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && requirement
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.[],<>=!~* ".contains(&c))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -594,6 +604,12 @@ impl Manifest {
                     field = field,
                     name = name
                 ));
+            }
+        }
+
+        for name in &self.dependencies.pip {
+            if !is_pip_requirement(name) {
+                errs.push(msg!("manifest.pip_requirement_invalid", name = name));
             }
         }
 

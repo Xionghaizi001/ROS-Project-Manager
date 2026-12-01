@@ -458,3 +458,23 @@ fn env_names_and_project_names_that_inject_shell_are_refused() {
     assert!(errs[1].contains("manifest.env_name_invalid") && errs[1].contains("X;curl"));
     assert!(errs[2].contains("1BAD"));
 }
+
+#[test]
+fn pip_requirements_that_name_paths_urls_or_options_are_refused() {
+    for bad in [
+        "../evil",
+        "/abs",
+        "pkg @ file:///x",
+        "-e .",
+        "git+https://x/y",
+        "a; os_name=='nt'",
+    ] {
+        let text = format!("{MINIMAL}\n[dependencies]\npip = [\"numpy>=1.26,<2\", {bad:?}]\n");
+        let errs = validation_errors(&text);
+        assert_eq!(errs.len(), 1, "{bad}: {errs:?}");
+        assert!(
+            errs[0].contains("manifest.pip_requirement_invalid"),
+            "{errs:?}"
+        );
+    }
+}

@@ -136,7 +136,8 @@ sign = false
 | `build.conda.managed` | 否 | 必填 `python`（数字 `major.minor[.patch]`）和非空 `channels` 列表；可选 `environment_file` / `lock_file` 路径，以清单目录为基准；`lock_file` 中的 `{platform}` 展开为 Conda 平台名（`linux-64` / `linux-aarch64`），默认 `conda-{platform}.lock`；`project.platforms` 多于一项时显式的 `lock_file` 必须含 `{platform}`；不允许自定义名称或 prefix |
 | `workspaces.<name>` | 至少一个 | `path` 相对于清单所在目录；`sources` 可省略（纯本地源码） |
 | `workspaces.<name>.underlays` | 否 | 引用的 workspace 必须存在；整体必须是 DAG |
-| `dependencies.pip` | 否 | 只记录，`apply` 不执行 |
+| `dependencies.apt` | 否 | 字符串列表，`apply` 安装；每项须为合法 apt 包名（小写字母、数字和 `+ . -`，以字母或数字开头），拒绝以 `-` 开头的选项等 |
+| `dependencies.pip` | 否 | 只记录，`apply` 不执行；每项须以字母或数字开头，只能含字母、数字、`- _ . [ ] , < > = ! ~ *` 与空格（包名、extras 与版本约束），拒绝路径（`../`、`/`）、URL、`@` 直接引用、`-e` 等选项与 `;` 环境标记 |
 | `target.<platform>.*` | 否 | `<platform>` 必须在 `project.platforms` 内；合并顺序：追加 → 替换（用户规则优先于内置映射，同名覆盖可禁用默认项，只替换一次）→ 排除（匹配替换后包名）→ 按顺序去重；内置表与更新方式见 [替换映射表](replacements.md) |
 | `env.*` | 否 | 字符串；工具保留 `AMENT_PREFIX_PATH`、`COLCON_PREFIX_PATH` 由叠加顺序自动生成，用户声明时报错 |
 
@@ -341,6 +342,8 @@ native 项目的 `[dependencies].apt` 由项目开发者按需填写，可列入
 这里仅检查包名存在性，不求解版本约束、虚拟包或传递依赖，也不代表目标主机已安装或可成功构建。成功索引中存在包即报告 `ok`；全部索引查询成功仍找不到才报告 `missing`；下载、解压、解析失败或 `ROSPM_NO_NETWORK=1` 则报告 `unknown`，`--strict` 退出 1。该检查不修改主机 apt 源、不注册额外架构，也不替代包管理器安装时的签名验证。
 
 ### TUI 与任务生命周期
+
+「配置」页的「可选组件」中，`dependencies.apt` / `dependencies.pip` 以文本编辑：按半角逗号拆分，去除首尾空白并忽略空项；含逗号的项（如版本范围 `'numpy>=1.26,<2'`）用成对单引号包裹，引号内内容原样作为一项。未配对的单引号保留在项中，由校验拒绝。保存前按上表规则校验整个清单，失败时不写入文件。
 
 `rospm tui` 复用 core 的业务计划、校验与诊断，通过结构化任务协议获取状态和结果，不解析 CLI 人类可读输出。`rospm worker` / `rospm task` 的参数、协议 v1、权限、确认绑定及提交去重见 [worker 使用说明](worker-cli.md)。同步 CLI 保持原参数、退出码、中英文与 JSON 契约，变更操作交由独立 worker 执行并跟随结果。
 

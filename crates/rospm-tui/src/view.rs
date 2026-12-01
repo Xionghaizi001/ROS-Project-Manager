@@ -41,7 +41,7 @@ pub(crate) fn footer_items(
     has_project: bool,
     text: &Text,
 ) -> Vec<(String, FooterAction)> {
-    if matches!(install_page, Some(InstallPage::EditName(_))) {
+    if matches!(install_page, Some(InstallPage::EditText(_))) {
         return vec![
             (text.config.get("save_name").to_owned(), FooterAction::Open),
             (text.confirm_cancel.clone(), FooterAction::Back),
@@ -248,8 +248,8 @@ pub(crate) fn draw(
     process_count: Option<usize>,
     confirmation: Option<String>,
 ) {
-    let name_editor = match install_page {
-        Some(InstallPage::EditName(editor)) => Some(editor),
+    let text_editor = match install_page {
+        Some(InstallPage::EditText(editor)) => Some(editor),
         _ => None,
     };
     let areas = Layout::vertical([
@@ -324,17 +324,17 @@ pub(crate) fn draw(
             Some(InstallPage::Config(menu)) => {
                 format!("{} / {}", text.tabs[selected], menu.title)
             }
-            Some(InstallPage::EditName(_)) => text.tabs[selected].clone(),
+            Some(InstallPage::EditText(_)) => text.tabs[selected].clone(),
             Some(InstallPage::CliHelp) => format!("{} / {}", text.tabs[HELP_TAB], text.cli_help),
             None => text.tabs[selected].clone(),
         });
     let inner = block.inner(content);
     frame.render_widget(block, content);
     let mut table_area = inner;
-    if let Some(editor) = name_editor {
+    if let Some(editor) = text_editor {
         let input_height = inner.height.min(1);
         table_area.height -= input_height;
-        draw_name_input(
+        draw_text_input(
             frame,
             Rect::new(inner.x, table_area.bottom(), inner.width, input_height),
             editor,
@@ -378,7 +378,7 @@ pub(crate) fn draw(
     }
 }
 
-fn draw_name_input(frame: &mut ratatui::Frame<'_>, area: Rect, editor: &crate::config::NameEdit) {
+fn draw_text_input(frame: &mut ratatui::Frame<'_>, area: Rect, editor: &crate::config::TextEdit) {
     if area.is_empty() {
         return;
     }

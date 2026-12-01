@@ -37,7 +37,7 @@ pub(super) enum InstallPage {
     Shell,
     CliHelp,
     Config(crate::config::Menu),
-    EditName(crate::config::NameEdit),
+    EditText(crate::config::TextEdit),
 }
 
 impl InstallPage {
@@ -99,7 +99,7 @@ pub(super) fn refresh_project(
     }
     if matches!(
         install_page,
-        Some(InstallPage::Config(_) | InstallPage::EditName(_))
+        Some(InstallPage::Config(_) | InstallPage::EditText(_))
     ) {
         *install_page = None;
     }
@@ -254,7 +254,7 @@ pub(super) fn activate(
     selected: usize,
     confirmation: &mut Option<PendingConfirmation>,
 ) {
-    if let Some(InstallPage::EditName(editor)) = install_page {
+    if let Some(InstallPage::EditText(editor)) = install_page {
         *confirmation = Some(PendingConfirmation::SaveConfig(Box::new(editor.change())));
         return;
     }
@@ -283,10 +283,8 @@ pub(super) fn activate(
         else {
             return;
         };
-        if field == crate::config::NAME {
-            *install_page = Some(InstallPage::EditName(
-                config.edit_name(&project.project, text),
-            ));
+        if let Some(editor) = config.edit_text(field, text) {
+            *install_page = Some(InstallPage::EditText(editor));
             return;
         }
         *install_page = match config.menu(field, text) {

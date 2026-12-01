@@ -14,6 +14,8 @@ use crate::{config_labels, pages::Entry, Text};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Name,
+    /// A string array edited as comma-separated text.
+    List,
     Distro,
     Base,
     Flag,
@@ -42,6 +44,14 @@ const EDITABLE: &[Field] = &[
     NAME,
     DISTRO,
     BASE,
+    Field {
+        path: &["dependencies", "apt"],
+        kind: Kind::List,
+    },
+    Field {
+        path: &["dependencies", "pip"],
+        kind: Kind::List,
+    },
     Field {
         path: &["dependencies", "rosdep", "enabled"],
         kind: Kind::Flag,
@@ -131,7 +141,7 @@ impl Config {
             .context("missing ROS distribution")?
             .parse::<RosDistro>()?;
         let choices: Vec<(String, Option<Value>)> = match field.kind {
-            Kind::Name => unreachable!("project name uses a text editor"),
+            Kind::Name | Kind::List => unreachable!("text fields use a text editor"),
             Kind::Distro => RosDistro::ALL
                 .into_iter()
                 .map(|distro| (distro.to_string(), Some(Value::from(distro.as_str()))))
@@ -174,14 +184,42 @@ impl Config {
         })
     }
 
-    pub fn edit_name(&self, value: &str, text: &Text) -> NameEdit {
-        NameEdit {
-            title: config_labels::field(text, NAME.path),
+    /// A text editor for `field`, or `None` when it is edited with a menu.
+    pub fn edit_text(&self, field: Field, text: &Text) -> Option<TextEdit> {
+        let document = ImDocument::parse(self.source.as_ref()).ok()?;
+        let current = item_at(document.as_item(), field.path).and_then(Item::as_value);
+        let value = match field.kind {
+            Kind::Name => current
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            Kind::List => current
+                .and_then(Value::as_array)
+                .map(|array| {
+                    array
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|item| {
+                            if item.contains(',') {
+                                format!("'{item}'")
+                            } else {
+                                item.to_owned()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default(),
+            _ => return None,
+        };
+        Some(TextEdit {
+            title: config_labels::field(text, field.path),
             source: Rc::clone(&self.source),
-            value: value.to_owned(),
+            field,
             cursor: value.len(),
+            value,
             error: None,
-        }
+        })
     }
 }
 
@@ -232,7 +270,8 @@ impl<'doc> ManifestView<'_, 'doc> {
         row.heading = heading;
         row.selectable = field.is_some();
         if row.selectable {
-            row.cells[1] = if field == Some(NAME) { "✎" } else { "▾" }.into();
+            let text = matches!(field.map(|field| field.kind), Some(Kind::Name | Kind::List));
+            row.cells[1] = if text { "✎" } else { "▾" }.into();
         }
         let workspace = match path {
             ["workspaces", name, ..] => Some(*name),
@@ -410,15 +449,16 @@ impl Menu {
     }
 }
 
-pub(super) struct NameEdit {
+pub(super) struct TextEdit {
     pub title: String,
     source: Rc<str>,
+    field: Field,
     value: String,
     cursor: usize,
     pub error: Option<String>,
 }
 
-impl NameEdit {
+impl TextEdit {
     pub fn input(&self) -> (&str, &str) {
         self.value.split_at(self.cursor)
     }
@@ -460,14 +500,51 @@ impl NameEdit {
     }
 
     pub fn change(&self) -> Change {
+        let value = if self.field.kind == Kind::List {
+            // Each item is validated by `Manifest::parse` before the file is written.
+            Value::Array(split_list(&self.value).into_iter().collect())
+        } else {
+            Value::from(self.value.as_str())
+        };
         Change {
             title: self.title.clone(),
             label: self.value.clone(),
             source: Rc::clone(&self.source),
-            field: NAME,
-            value: Some(Value::from(self.value.as_str())),
+            field: self.field,
+            value: Some(value),
         }
     }
+}
+
+/// Splits on ASCII commas outside paired single quotes; a quoted item keeps
+/// its inner text verbatim. An unpaired quote stays in the item, so the
+/// validator rejects it instead of silently merging the rest of the input.
+fn split_list(input: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    for (index, ch) in input.char_indices() {
+        match ch {
+            '\'' => quoted = !quoted,
+            ',' if !quoted => {
+                items.push(&input[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&input[start..]);
+    items
+        .into_iter()
+        .map(str::trim)
+        .map(|item| {
+            item.strip_prefix('\'')
+                .and_then(|inner| inner.strip_suffix('\''))
+                .filter(|inner| !inner.contains('\''))
+                .unwrap_or(item)
+        })
+        .filter(|item| !item.is_empty())
+        .collect()
 }
 
 pub(super) struct Change {

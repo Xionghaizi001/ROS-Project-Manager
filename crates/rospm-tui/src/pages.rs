@@ -66,7 +66,7 @@ pub(crate) fn rows(
     if let Some(InstallPage::Config(menu)) = install_page {
         return menu.rows(text);
     }
-    if tab == CONFIG_TAB && matches!(install_page, None | Some(InstallPage::EditName(_))) {
+    if tab == CONFIG_TAB && matches!(install_page, None | Some(InstallPage::EditText(_))) {
         return match dashboard {
             Some(project) => std::iter::once(Entry::value(
                 MANIFEST_FILE,
