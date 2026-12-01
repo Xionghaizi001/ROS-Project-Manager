@@ -1,4 +1,4 @@
-use crate::DEBUG_TOOLS;
+use crate::{config_labels::ConfigLabels, DEBUG_TOOLS};
 
 /// Localized strings supplied by the CLI layer.
 #[derive(Default)]
@@ -16,6 +16,7 @@ pub struct Text {
     pub missing: String,
     pub item: String,
     pub actual: String,
+    pub config: ConfigLabels,
     pub expected: String,
     pub components: String,
 
@@ -134,4 +135,10 @@ pub struct Text {
     pub run_exit_unknown: String,
     pub run_gone: String,
     pub tui_already_running: String,
+}
+
+impl Text {
+    pub fn config_labels(translate: impl FnMut(&str) -> String) -> ConfigLabels {
+        ConfigLabels::translated(translate)
+    }
 }

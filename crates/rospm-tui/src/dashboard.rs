@@ -28,6 +28,7 @@ use crate::Text;
 
 pub(crate) struct Dashboard {
     pub(crate) manifest: PathBuf,
+    pub(crate) config: crate::config::Config,
     pub(crate) project: String,
     pub(crate) provider: ProviderKind,
     pub(crate) conda: String,
@@ -64,7 +65,7 @@ pub(crate) struct ScannedProject {
 impl ScannedProject {
     fn new(manifest: PathBuf, environments: &BTreeSet<String>) -> Self {
         let (needs_manifest, name) = match read_manifest(&manifest) {
-            Ok(manifest) => (false, conda_project_name(&manifest).map(str::to_owned)),
+            Ok((manifest, _)) => (false, conda_project_name(&manifest).map(str::to_owned)),
             Err(error) if can_recover(&error) => (
                 true,
                 manifest
@@ -101,12 +102,14 @@ pub(crate) fn conda_project_name(manifest: &Manifest) -> Option<&str> {
         .then_some(manifest.project.name.as_str())
 }
 
-pub(crate) fn read_manifest(path: &Path) -> rospm_core::Result<Manifest> {
+pub(crate) fn read_manifest(path: &Path) -> rospm_core::Result<(Manifest, String)> {
     let metadata = fs::metadata(path).map_err(|error| Error::io(path, error))?;
     if !metadata.is_file() {
         return Err(Error::io(path, io::Error::other("expected a regular file")));
     }
-    Manifest::load(path)
+    let contents = fs::read_to_string(path).map_err(|error| Error::io(path, error))?;
+    let manifest = Manifest::parse(&contents, path)?;
+    Ok((manifest, contents))
 }
 
 pub(crate) fn can_recover(error: &Error) -> bool {
@@ -122,8 +125,11 @@ pub(crate) fn can_recover(error: &Error) -> bool {
     }
 }
 
-pub(crate) fn recover_manifest(path: &Path, busy_message: &str) -> Result<Manifest> {
-    let root = path.parent().context("manifest has no parent directory")?;
+pub(crate) fn recover_manifest(path: &Path, busy_message: &str) -> Result<(Manifest, String)> {
+    let root = path
+        .parent()
+        .filter(|root| !root.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let _lease = WorkspaceLock::try_acquire_mutation(root)?.context(busy_message.to_owned())?;
     let facts = HostFacts::gather(&Host::probe());
     let draft = introspect::draft(root, &facts).render();
@@ -160,11 +166,35 @@ pub(crate) fn recover_manifest(path: &Path, busy_message: &str) -> Result<Manife
             fs::hard_link(temporary, path)
         }
     })?;
-    Ok(manifest)
+    Ok((manifest, draft))
 }
 
-pub(crate) fn add_conda(path: &Path, name: &str, busy_message: &str) -> Result<Manifest> {
-    let root = path.parent().context("manifest has no parent directory")?;
+pub(crate) fn add_conda(path: &Path, name: &str, busy_message: &str) -> Result<(Manifest, String)> {
+    edit_manifest(path, busy_message, |manifest, contents| {
+        if conda_project_name(manifest) != Some(name) {
+            return Ok(None);
+        }
+        let mut doc = contents.parse::<toml_edit::DocumentMut>()?;
+        let mut conda = toml_edit::Table::new();
+        conda.insert("name", toml_edit::value(name));
+        doc.entry("build")
+            .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+            .as_table_like_mut()
+            .context("expected a build table")?
+            .insert("conda", toml_edit::Item::Table(conda));
+        Ok(Some(doc.to_string()))
+    })
+}
+
+pub(crate) fn edit_manifest(
+    path: &Path,
+    busy_message: &str,
+    edit: impl FnOnce(&Manifest, &str) -> Result<Option<String>>,
+) -> Result<(Manifest, String)> {
+    let root = path
+        .parent()
+        .filter(|root| !root.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let _lease = WorkspaceLock::try_acquire_mutation(root)?.context(busy_message.to_owned())?;
     let target = path
         .canonicalize()
@@ -184,24 +214,14 @@ pub(crate) fn add_conda(path: &Path, name: &str, busy_message: &str) -> Result<M
     }
     let contents = fs::read_to_string(&target).map_err(|error| Error::io(&target, error))?;
     let manifest = Manifest::parse(&contents, path)?;
-    if conda_project_name(&manifest) != Some(name) {
-        return Ok(manifest);
-    }
-
-    let mut doc = contents.parse::<toml_edit::DocumentMut>()?;
-    let mut conda = toml_edit::Table::new();
-    conda.insert("name", toml_edit::value(name));
-    doc.entry("build")
-        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
-        .as_table_like_mut()
-        .context("expected a build table")?
-        .insert("conda", toml_edit::Item::Table(conda));
-    let updated = doc.to_string();
+    let Some(updated) = edit(&manifest, &contents)? else {
+        return Ok((manifest, contents));
+    };
     let manifest = Manifest::parse(&updated, path)?;
     write_manifest(&target, &updated, Some(metadata.permissions()), |temp| {
         fs::rename(temp, &target)
     })?;
-    Ok(manifest)
+    Ok((manifest, updated))
 }
 
 fn write_manifest(
@@ -312,10 +332,15 @@ impl Dashboard {
         };
         Ok(read_manifest(&path)
             .ok()
-            .map(|manifest| Self::from_manifest(path, manifest, text)))
+            .map(|(manifest, contents)| Self::from_manifest(path, manifest, &contents, text)))
     }
 
-    pub(crate) fn from_manifest(path: PathBuf, manifest: Manifest, text: &Text) -> Self {
+    pub(crate) fn from_manifest(
+        path: PathBuf,
+        manifest: Manifest,
+        contents: &str,
+        text: &Text,
+    ) -> Self {
         let conda = manifest
             .build
             .conda
@@ -428,6 +453,7 @@ impl Dashboard {
         let diagnostics = crate::logs::diagnostics(root);
         Self {
             manifest: path.clone(),
+            config: crate::config::Config::new(contents, &manifest, text),
             project: manifest.project.name,
             provider: manifest.environment.provider,
             conda,
@@ -610,11 +636,11 @@ mod tests {
         let path = root.join(MANIFEST_FILE);
         let text = Text::default();
         assert!(Dashboard::load(Some(&path), &text).unwrap().is_none());
-        let manifest = recover_manifest(&path, "busy").unwrap();
+        let (manifest, _) = recover_manifest(&path, "busy").unwrap();
         assert_eq!(manifest.workspaces["main"].path, Path::new("."));
         let generated = fs::read(&path).unwrap();
         assert_eq!(
-            recover_manifest(&path, "busy").unwrap().project.name,
+            recover_manifest(&path, "busy").unwrap().0.project.name,
             manifest.project.name
         );
         assert_eq!(fs::read(&path).unwrap(), generated);
@@ -659,7 +685,7 @@ mod tests {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), contents);
 
-            let manifest = add_conda(&path, "minimal", "busy").unwrap();
+            let (manifest, _) = add_conda(&path, "minimal", "busy").unwrap();
             assert_eq!(
                 manifest.build.conda.unwrap().name.as_deref(),
                 Some("minimal")

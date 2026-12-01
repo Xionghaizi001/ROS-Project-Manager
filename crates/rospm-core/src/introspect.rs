@@ -168,6 +168,7 @@ pub struct Draft {
     pub pixi_manifest: Option<PathBuf>,
     pub ubuntu: Option<String>,
     pub ros_base: Option<String>,
+    pub venv: bool,
     pub workspaces: Vec<DraftWorkspace>,
     /// rosdep keys referenced by `package.xml` files that no workspace package provides.
     pub external_keys: Vec<String>,
@@ -196,6 +197,7 @@ pub fn draft(root: &Path, facts: &HostFacts) -> Draft {
         pixi_manifest: None,
         ubuntu: None,
         ros_base: None,
+        venv: false,
         workspaces: Vec::new(),
         external_keys: Vec::new(),
         env: IndexMap::new(),
@@ -209,6 +211,8 @@ pub fn draft(root: &Path, facts: &HostFacts) -> Draft {
 
     detect_platform(&mut d, facts);
     detect_provider(&mut d, &root);
+    d.venv = d.provider == ProviderKind::Native
+        && crate::venv::resolve(Path::new(".venv"), &root).is_ok();
     detect_distro(&mut d, facts);
     detect_os(&mut d, facts);
     detect_ros_base(&mut d, facts);

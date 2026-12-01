@@ -49,8 +49,9 @@ ros_base = "ros-jazzy-ros-base"            # 底包：ros-base（精简）或 de
 # dockerfile = "docker/Dockerfile"         # 省略则由工具生成到 .rospm/docker/
 # platforms = ["linux/amd64", "linux/arm64"] # buildx
 
-# ---------- 可选的一键还原验证命令 ----------
+# ---------- 可选的项目还原和验证设置 ----------
 # [build]
+# venv = true                            # native apply 时创建或复用项目 .venv，默认 false
 # verify = ["ros2 pkg list"]               # apply --build 编译全部 workspace 后依次执行
 
 # ---------- 可选的项目级 Conda 构建环境（native） ----------
@@ -175,7 +176,11 @@ sign = false
 
 `env` / `shell`：声明 Conda（名称、路径或受管环境）时，环境脚本先以 `eval "$(<conda> shell.<bash|zsh> hook)"` 与 `conda activate <名称|路径>` 激活所选环境（受管环境使用 rospm 安装的 Conda，否则用 `PATH` 中的 `conda`），再 source ROS 与各 workspace；不执行 `conda init`、不改 shell 启动文件。Conda 构建在全部 workspace 编译后，于环境内运行一个 Python 片段，扫描所构建 workspace 的 `install/` 下可执行的普通文件，把指向其它 Python 的 shebang（`#!/usr/bin/env python3`、`#!/usr/bin/python3` 等，保留参数）改写为环境解释器的绝对路径并逐个列出，使 `ros2 run`（直接执行节点文件）不激活环境也使用目标解释器；符号链接（`--symlink-install` 指向源码）不改，解释器路径含空白时跳过并提示。
 
-`env` / `shell` / `build` / `run` 支持 `--venv`（清单同级 `.venv`）或 `--venv-path PATH`（相对调用目录）。显式 venv 覆盖清单 Conda，并与显式 Conda 构建参数互斥；未选择时保持现有行为。仅复用符合系统 Python / ROS 要求的已有环境，不自动创建；完整规则、PATH 清理边界与验证记录见 [P4.4 规则](p44-venv.md)。不新增 schema v1 字段，不要添加 `build.venv`；显式依赖安装入口为 `rospm venv install --venv|--venv-path PATH --requirements FILE [--uv] [--dry-run]`，默认目标环境 pip，可选 uv，安装前后校验环境且不回退系统 Python；venv 锁定重放仍不支持，见 [接入与验收](p44-install-validation.md)。`rospm venv create [--uv] [--dry-run]` 已提供显式项目创建：默认系统 Python 标准库 venv，可选已有 uv；项目锁、排他目录创建和失败保留规则见 [创建说明](p44-venv.md)。 项目 Python 依赖以用户显式指定的外部 requirements 文件作为显式安装输入；`[dependencies].pip` 与锁中的 `[[pip]]` 保持记录 / 对比语义，不自动安装或重放 venv。`pyproject.toml` / `uv.lock` 不自动读取或同步；目标 Python 安装、防止配置重定向、外部哈希锁与版本兼容要求见 [P4.4 依赖边界](p44-python-dependencies.md)。
+`build.venv` 是默认关闭的布尔值，仅 native 支持启用。`init --from-env` 检测到清单同级的有效 `.venv` 时会记录它。`apply` 在系统依赖安装后调用现有的系统 Python venv 创建流程。项目已有有效环境时直接复用。`apply --locked` 也读取该字段，创建需要本机已安装的 `python3-venv` 或对应平台的 apt 锁记录。
+
+`env` / `shell` / `build` / `run` 支持 `--venv`（清单同级 `.venv`）或 `--venv-path PATH`（相对调用目录）。显式 venv 覆盖清单 Conda，并与显式 Conda 构建参数互斥。`rospm venv create [--uv] [--dry-run]` 也可单独创建项目环境，默认用系统 Python 标准库，可选已有 uv。创建时使用项目锁和排他目录，保留已有路径及失败残留。
+
+`rospm venv install --venv|--venv-path PATH --requirements FILE [--uv] [--dry-run]` 将显式依赖文件安装到所选环境，默认使用目标环境 pip，可选 uv，安装前后校验该环境。`[dependencies].pip` 与锁中的 `[[pip]]` 保持记录和对比语义。`pyproject.toml` / `uv.lock` 不自动读取或同步。
 
 `check` / `verify` / `doctor` 也接受上述 venv 参数，读取共享 `venv` / `venv_cache` 诊断；`check --strict`、`verify` 和显式选择环境的 `doctor` 对未就绪返回失败。`verify` 不将现有 pip 锁转换为 venv 包锁，另以 `venv_lock` 信息项提示边界。构建前拒绝引用其他 Python 环境的 CMake 缓存，清理继续由原有确认流程管理；详见 [诊断接入记录](p44-venv.md)。
 
@@ -343,9 +348,9 @@ native 项目的 `[dependencies].apt` 由项目开发者按需填写，可列入
 
 任务状态包括等待确认、等待授权、取消请求及准确终态。取消可中断构建进程组；apt / dpkg 等受保护步骤先完成当前步骤，再在安全边界取消，已完成的更改不回滚。系统命令由前台 sudo 授权，密码不进入协议；Git、Conda、构建和项目 shell 保持普通用户。授权命令已交付但结果丢失时记为 `unknown`，先核实系统状态后才能显式重新提交。
 
-每个任务的 `.rospm/worker/tasks/<id>/snapshot.json` 与 `logs.jsonl` 独立持久化，worker 退出后可离线查询；CLI 不自动清理，去重账本保留旧 ID，不能删除账本来重放任务。`.rospm/log/build.log` 是每次覆盖的兼容日志。实时队列有界不代表磁盘日志有容量上限；用户按 [保留规则](worker-cli.md#任务存储与提交去重) 管理记录。
+每个任务的 `.rospm/worker/tasks/<id>/snapshot.json` 与 `logs.jsonl` 独立持久化，worker 退出后可离线查询；CLI 不自动清理，去重账本保留旧 ID，不能删除账本来重放任务。`.rospm/log/build.log` 是每次覆盖的兼容日志。实时队列有界不代表磁盘日志有容量上限。
 
-交互 Shell 复用真实 PTY，由 TUI 所有的 shell worker 管理，不实现终端模拟器。按 `Ctrl+]` 收起会话并返回界面，前台命令运行时也可使用，shell 与任务继续运行；快捷键由 TUI 的输入转发层截获，不传给子进程。提示符下仍可输入 `rospm background` 收起会话，重开 Shell 接回原会话；`exit` / `rospm exit` 结束会话。关闭 TUI 会清理它持有的 shell 及前台进程；环境任务与后台 Run 任务另由独立 worker 持有。实测终端范围与故障证据见 [P4.5 总体验收](p454-acceptance-20261126.md)。
+交互 Shell 复用真实 PTY，由 TUI 所有的 shell worker 管理，不实现终端模拟器。按 `Ctrl+]` 收起会话并返回界面，前台命令运行时也可使用，shell 与任务继续运行；快捷键由 TUI 的输入转发层截获，不传给子进程。提示符下仍可输入 `rospm background` 收起会话，重开 Shell 接回原会话；`exit` / `rospm exit` 结束会话。关闭 TUI 会清理它持有的 shell 及前台进程；环境任务与后台 Run 任务另由独立 worker 持有。
 
 进程管理中 Shell 记录的「实际值」显示最后一条命令，结束会话后在当前 TUI 的历史记录中保留。命令在 Bash 开始执行时采集，保留输入的复合命令，不用 `rospm background`、`rospm exit` 或独立的 `exit` 覆盖；不采集脚本或嵌套 shell 内部的命令。采集遵循 Bash 历史设置：关闭 history 或被 `HISTCONTROL` / `HISTIGNORE` 排除的命令不更新记录。仅在内存中保留前 4096 个字符，多行与控制字符在界面中显示为空格；关闭 TUI 后不保存。
 
@@ -367,8 +372,8 @@ native 是唯一不自带 ROS 的提供者（pixi 由 RoboStack 安装，docker 
 - rospm 自己写 keyring + `sources.list.d`，而不是安装 `ros2-apt-source` 包：P2 `apply --locked` 要把同一文件指向 `snapshots.ros.org` 并以 `signed-by=` 引用快照密钥，两者共用一套源文件管理代码（决策 #14）。
 - locale 只看**系统默认值**（`/etc/default/locale`，PAM 登录时读取、`update-locale` 写入），不看调用 rospm 的进程环境：`LANG=C rospm apply`（CI、脚本、临时切英文输出）不得改写用户的系统 locale。文件里非 UTF-8 的值来自 `LC_ALL` / `LC_CTYPE` 时，`update-locale` 以裸变量名把它移除（注释掉）而不是覆盖，让新的 `LANG` 生效。没有 `/etc/default/locale`（裸容器）时退回进程环境判断。`check` / `doctor` 分两行：`system locale`（`apply` 会修的那个，非 UTF-8 为 `MISSING`）与 `shell locale`（仅当前 shell，非 UTF-8 为 `info`，`--strict` 不受影响）；计划注释写明改的是哪个文件、原值是什么。rospm 自身的输出语言选择与此无关，仍只看进程环境。
 - `--dry-run` 会完整打印将写入的源文件内容。
-- 密钥指纹内置于二进制（`probe::ROS_KEY_FINGERPRINT`）。指纹不符或下载失败（404、超时）时 `apply` 报错退出，不写 keyring；不能因为网络停滞无限等待（P1 实测中 `curl` 曾在 HTTP/2 连接上挂起 2 分钟以上）。
-- `[workspaces.<name>.colcon].mixins` 依赖 `python3-colcon-mixin`，该包不在 `python3-colcon-common-extensions` 的依赖里，且 mixin 仓库需要用户自行 `colcon mixin add/update`（决策 #8）。清单声明了 mixins 时，`check` 额外探测 `colcon mixin` 是否可用。
+- 密钥指纹内置于二进制（`probe::ROS_KEY_FINGERPRINT`）。指纹不符或下载失败（404、超时）时 `apply` 报错退出，不写 keyring；不能因为网络停滞无限等待。
+- `[workspaces.<name>.colcon].mixins` 依赖 `python3-colcon-mixin`，该包不在 `python3-colcon-common-extensions` 的依赖里，且 mixin 仓库需要用户自行 `colcon mixin add/update`。清单声明了 mixins 时，`check` 额外探测 `colcon mixin` 是否可用。
 - 不做：安装 / 升级 / 更换 Ubuntu 本身，内核、驱动。
 
 #### 4.1.1 源镜像与网络探测

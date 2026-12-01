@@ -86,6 +86,10 @@ impl Draft {
             ProviderKind::Docker => {}
         }
 
+        if self.venv {
+            o.push_str("[build]\nvenv = true\n\n");
+        }
+
         for ws in &self.workspaces {
             o.push_str(&format!("# {}\n", ws.origin));
             o.push_str(&format!("[workspaces.{}]\n", ws.name));

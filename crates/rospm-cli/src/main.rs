@@ -617,11 +617,12 @@ fn execute_cli(
                 missing: tr("cli.tui.missing"),
                 item: tr("cli.tui.item"),
                 actual: tr("cli.tui.actual"),
+                config: rospm_tui::Text::config_labels(|key| tr(&format!("cli.tui.config.{key}"))),
                 expected: tr("cli.tui.expected"),
                 components: tr("cli.tui.components"),
 
                 tabs: [
-                    "start", "install", "build", "run", "debug", "diagnose", "help", "settings",
+                    "start", "install", "build", "run", "debug", "diagnose", "help", "config",
                 ]
                 .map(|tab| tr(&format!("cli.tui.tab_{tab}"))),
                 title: tr("cli.tui.title"),

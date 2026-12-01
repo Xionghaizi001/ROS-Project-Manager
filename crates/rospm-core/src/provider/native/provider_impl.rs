@@ -2,6 +2,7 @@
 
 use super::apply::*;
 use super::*;
+use crate::venv::APT_PACKAGE as VENV_PACKAGE;
 
 impl Provider for Native {
     fn kind(&self) -> ProviderKind {
@@ -97,6 +98,11 @@ impl Provider for Native {
                 )?,
             )));
         }
+        let venv = if m.build.venv {
+            crate::venv::plan_restore(ctx)?
+        } else {
+            None
+        };
 
         let others: Vec<_> = host
             .ros_distros
@@ -218,6 +224,21 @@ impl Provider for Native {
         // 2. ROS base + tooling, or — under `--locked` — every pinned apt
         // package for this platform, installed explicitly and exactly.
         if let Some((lock, _)) = locked_native {
+            if venv.is_some()
+                && !lock
+                    .apt
+                    .iter()
+                    .any(|a| a.platform == ctx.platform && a.name == VENV_PACKAGE)
+                && !host
+                    .packages
+                    .status(&[VENV_PACKAGE.to_owned()])
+                    .is_some_and(|status| status[VENV_PACKAGE].installed)
+            {
+                return Err(Error::Host(msg!(
+                    "venv.lock_missing_apt",
+                    package = VENV_PACKAGE
+                )));
+            }
             install_pinned_apt(&mut plan, host, m, lock, ctx.platform)?;
         } else {
             plan.run(
@@ -225,6 +246,7 @@ impl Provider for Native {
                     .args(["install", "-y"])
                     .arg(m.ros_base_package())
                     .args(TOOLING)
+                    .args(venv.as_ref().map(|_| VENV_PACKAGE))
                     .sudo(),
             );
         }
@@ -284,6 +306,11 @@ impl Provider for Native {
                         .sudo(),
                 );
             }
+        }
+
+        if let Some(venv) = venv {
+            plan.note(venv.title);
+            plan.steps.extend(venv.steps);
         }
 
         // 6. pip is recorded only (decision #6).

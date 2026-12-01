@@ -25,7 +25,7 @@
 | `environment.native` | `ubuntu?` 字符串，未给出时 Humble 为 `22.04`、Jazzy / Rolling 为 `24.04`；`ros_base?` 字符串，默认 `ros-<distro>-ros-base` |
 | `environment.pixi` | `manifest?` 路径，默认 `pixi.toml` |
 | `environment.docker` | `base_image` 字符串；`dockerfile?` 路径；`platforms?` 字符串[]，buildx 名称 |
-| `build` | `verify?` 字符串[]，每项非空白且不含 NUL；`conda?` 子表 |
+| `build` | `venv?` 布尔，默认 false，仅 native 支持 true；`verify?` 字符串[]，每项非空白且不含 NUL；`conda?` 子表 |
 | `build.conda` | `name?` 字符串、`prefix?` 路径、`managed?` 子表三选一，仅 native；名称与路径的限制见 spec §2.2 |
 | `build.conda.managed` | `python` 数字字符串 `major.minor[.patch]`；`channels` 字符串[]，至少一个非 `nodefaults` 项，不允许空白、前后空白、前导 `-`、NUL 或换行；`environment_file?`、`lock_file?` 路径，非空白且无 NUL。锁路径默认 `conda-{platform}.lock`，多平台的自定义路径必须含 `{platform}` |
 | `workspaces.<name>` | `path` 路径；`sources?` 路径；`underlays?` 字符串[]；`colcon?` 子表。至少一个 workspace；underlay 必须存在，不能自引用或形成环；拓扑排序的并列项按声明顺序处理 |
@@ -64,7 +64,7 @@ Pixi / Docker、editor / export 字段是已存在的格式预留，冻结它们
 - `lock` 解析本机平台，合并符合清单与共享快照约束的其它平台 apt / Conda 记录。两种架构共享 `provider.native` 快照字段，不能暗示每平台独立快照。apt 按平台（x86_64 在前）、包名排序；Conda 按平台排序；源码按 workspace 拓扑与 repos 顺序。仅生成时间不同不重写锁。
 - 外部 Conda 的名称 / prefix 不锁包，不生成 `conda[]`。受管环境的 `lock_sha256` 是显式锁文件原文摘要，`definition_sha256` 是规范化 YAML 的摘要（移除输入 name / prefix，按清单处理 channels / Python 并添加 nodefaults）。具体构建由 `conda/definition.rs` 定义并由 Conda 测试覆盖；重放必须核对定义和显式锁摘要，不允许重新求解兜底。
 
-P4.4 的项目 venv 不新增 v1 字段：`dependencies.pip` 仍只记录，`pip[]` 不作为 venv 安装或重放锁。后续持久化环境 / 外部锁引用须单独评审 schema 版本；具体边界见 [Python 依赖规则](p44-python-dependencies.md)。
+`build.venv` 是向后兼容的可选清单字段，记录是否在还原时准备项目 `.venv`。启用时，`lock` 将 `python3-venv` 纳入 apt 解析。venv 内的包使用显式依赖文件安装，`dependencies.pip` 与 `pip[]` 保持记录和对比语义。
 
 ## 验证入口
 

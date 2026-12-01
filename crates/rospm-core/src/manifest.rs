@@ -106,6 +106,9 @@ pub struct Environment {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Build {
+    /// Restore the project directory's `.venv` during native apply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub venv: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conda: Option<CondaBuild>,
     /// Shell commands `apply --build` runs after the full build, with ROS,
@@ -116,7 +119,7 @@ pub struct Build {
 
 impl Build {
     fn is_empty(&self) -> bool {
-        self.conda.is_none() && self.verify.is_empty()
+        !self.venv && self.conda.is_none() && self.verify.is_empty()
     }
 }
 
@@ -473,6 +476,9 @@ impl Manifest {
             .any(|c| c.trim().is_empty() || c.contains('\0'))
         {
             errs.push(msg!("manifest.verify_command_invalid"));
+        }
+        if self.build.venv && self.environment.provider != ProviderKind::Native {
+            errs.push(msg!("manifest.venv_native_only"));
         }
         if let Some(conda) = &self.build.conda {
             if let Err(Error::Validation(messages)) = conda.validate() {

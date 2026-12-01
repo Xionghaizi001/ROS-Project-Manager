@@ -1,0 +1,566 @@
+//! Display and edit project configuration.
+use std::{collections::HashMap, rc::Rc};
+
+use anyhow::{Context, Result};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rospm_core::{
+    manifest::{Manifest, ProviderKind, RosFlavor, MANIFEST_FILE},
+    platform::RosDistro,
+};
+use toml_edit::{DocumentMut, ImDocument, Item, Key, Table, Value};
+
+use crate::{config_labels, pages::Entry, Text};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Name,
+    Distro,
+    Base,
+    Flag,
+    Compression,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Field {
+    path: &'static [&'static str],
+    kind: Kind,
+}
+
+const DISTRO: Field = Field {
+    path: &["project", "ros_distro"],
+    kind: Kind::Distro,
+};
+pub(super) const NAME: Field = Field {
+    path: &["project", "name"],
+    kind: Kind::Name,
+};
+const BASE: Field = Field {
+    path: &["environment", "native", "ros_base"],
+    kind: Kind::Base,
+};
+const EDITABLE: &[Field] = &[
+    NAME,
+    DISTRO,
+    BASE,
+    Field {
+        path: &["dependencies", "rosdep", "enabled"],
+        kind: Kind::Flag,
+    },
+    Field {
+        path: &["editor", "vscode"],
+        kind: Kind::Flag,
+    },
+    Field {
+        path: &["editor", "clion"],
+        kind: Kind::Flag,
+    },
+    Field {
+        path: &["editor", "devcontainer"],
+        kind: Kind::Flag,
+    },
+    Field {
+        path: &["export", "compression"],
+        kind: Kind::Compression,
+    },
+    Field {
+        path: &["export", "sign"],
+        kind: Kind::Flag,
+    },
+];
+
+#[derive(Default)]
+pub(super) struct Config {
+    source: Rc<str>,
+    pub rows: Vec<(Entry, Option<Field>)>,
+}
+
+impl Config {
+    pub fn new(source: &str, manifest: &Manifest, text: &Text) -> Self {
+        let mut rows = Vec::new();
+        let native = manifest.environment.provider == ProviderKind::Native;
+        match ImDocument::parse(source) {
+            Ok(document) => {
+                let mut view = ManifestView {
+                    rows: Vec::new(),
+                    native,
+                    text,
+                };
+                view.table(document.as_table(), &[]);
+                if native
+                    && !view
+                        .rows
+                        .iter()
+                        .any(|(_, _, _, field)| *field == Some(BASE))
+                {
+                    let native_path = &BASE.path[..2];
+                    let native_span = item_at(document.as_item(), native_path).and_then(Item::span);
+                    let position = native_span
+                        .clone()
+                        .or_else(|| {
+                            item_at(document.as_item(), &native_path[..1]).and_then(Item::span)
+                        })
+                        .map_or(source.len(), |span| span.end);
+                    if native_span.is_none() {
+                        view.heading(position, native_path);
+                    }
+                    view.push(
+                        position,
+                        BASE.path,
+                        config_labels::field(text, BASE.path),
+                        text.config.get("ros_base_default").to_owned(),
+                        Some(BASE),
+                        false,
+                    );
+                }
+                rows.extend(view.into_rows());
+            }
+            Err(error) => rows.push((Entry::value(MANIFEST_FILE, error.to_string()), None)),
+        }
+        Self {
+            source: Rc::from(source),
+            rows,
+        }
+    }
+
+    pub fn menu(&self, field: Field, text: &Text) -> Result<Menu> {
+        let document = ImDocument::parse(self.source.as_ref())?;
+        let item = document.as_item();
+        let current = item_at(item, field.path).and_then(Item::as_value);
+        let distro = item_at(item, DISTRO.path)
+            .and_then(Item::as_str)
+            .context("missing ROS distribution")?
+            .parse::<RosDistro>()?;
+        let choices: Vec<(String, Option<Value>)> = match field.kind {
+            Kind::Name => unreachable!("project name uses a text editor"),
+            Kind::Distro => RosDistro::ALL
+                .into_iter()
+                .map(|distro| (distro.to_string(), Some(Value::from(distro.as_str()))))
+                .collect(),
+            Kind::Base => std::iter::once((text.config.get("ros_base_default").to_owned(), None))
+                .chain(RosFlavor::ALL.into_iter().map(|flavor| {
+                    let package = flavor.package(distro);
+                    (base_label(&package, text), Some(Value::from(package)))
+                }))
+                .collect(),
+            Kind::Flag => [true, false]
+                .into_iter()
+                .map(|flag| (flag_label(flag, text).to_owned(), Some(Value::from(flag))))
+                .collect(),
+            Kind::Compression => ["none", "gzip", "zstd"]
+                .into_iter()
+                .map(|value| {
+                    (
+                        compression_label(value, text).to_owned(),
+                        Some(Value::from(value)),
+                    )
+                })
+                .collect(),
+        };
+        let active = choices
+            .iter()
+            .position(|(_, choice)| match (current, choice) {
+                (None, None) => true,
+                (Some(value), Some(choice)) => {
+                    value.as_str() == choice.as_str() && value.as_bool() == choice.as_bool()
+                }
+                _ => false,
+            });
+        Ok(Menu {
+            title: config_labels::field(text, field.path),
+            source: Rc::clone(&self.source),
+            field,
+            choices,
+            active,
+        })
+    }
+
+    pub fn edit_name(&self, value: &str, text: &Text) -> NameEdit {
+        NameEdit {
+            title: config_labels::field(text, NAME.path),
+            source: Rc::clone(&self.source),
+            value: value.to_owned(),
+            cursor: value.len(),
+            error: None,
+        }
+    }
+}
+
+struct ManifestView<'a, 'doc> {
+    rows: Vec<(usize, Option<&'doc str>, Entry, Option<Field>)>,
+    native: bool,
+    text: &'a Text,
+}
+
+impl<'doc> ManifestView<'_, 'doc> {
+    fn into_rows(mut self) -> Vec<(Entry, Option<Field>)> {
+        let mut workspace_starts = HashMap::new();
+        for &(position, workspace, ..) in &self.rows {
+            if let Some(name) = workspace {
+                let start = workspace_starts.entry(name).or_insert(position);
+                *start = (*start).min(position);
+            }
+        }
+        self.rows.sort_by_key(|&(position, workspace, ..)| {
+            (
+                workspace.map_or(position, |name| workspace_starts[name]),
+                position,
+            )
+        });
+        let mut rows = Vec::new();
+        for (_, workspace, row, field) in self.rows {
+            if let Some(name) = workspace.filter(|name| workspace_starts.remove(name).is_some()) {
+                let mut heading =
+                    Entry::value(config_labels::section(self.text, &["workspaces", name]), "");
+                heading.heading = true;
+                rows.push((heading, None));
+            }
+            rows.push((row, field));
+        }
+        rows
+    }
+
+    fn push(
+        &mut self,
+        position: usize,
+        path: &[&'doc str],
+        label: String,
+        value: String,
+        field: Option<Field>,
+        heading: bool,
+    ) {
+        let mut row = Entry::value(label, value);
+        row.heading = heading;
+        row.selectable = field.is_some();
+        if row.selectable {
+            row.cells[1] = if field == Some(NAME) { "✎" } else { "▾" }.into();
+        }
+        let workspace = match path {
+            ["workspaces", name, ..] => Some(*name),
+            _ => None,
+        };
+        self.rows.push((position, workspace, row, field));
+    }
+
+    fn heading(&mut self, position: usize, path: &[&'doc str]) {
+        if matches!(path, ["workspaces", _, ..]) {
+            return;
+        }
+        self.push(
+            position,
+            path,
+            config_labels::section(self.text, path),
+            String::new(),
+            None,
+            true,
+        );
+    }
+
+    fn table(&mut self, table: &'doc Table, path: &[&'doc str]) {
+        if let Some(span) = table.span() {
+            if !path.is_empty() {
+                self.heading(span.start, path);
+            }
+            for (keys, value) in table.get_values() {
+                self.value(path, &keys, value);
+            }
+        }
+        for (name, item) in table.iter() {
+            if let Some(child) = item.as_table() {
+                let mut path = path.to_vec();
+                path.push(name);
+                self.table(child, &path);
+            }
+        }
+    }
+
+    fn value(&mut self, parent: &[&'doc str], keys: &[&'doc Key], value: &'doc Value) {
+        let Some(span) = value.span() else {
+            return;
+        };
+        let mut path = parent.to_vec();
+        path.extend(keys.iter().map(|key| key.get()));
+        if let Some(table) = value.as_inline_table() {
+            self.heading(span.start, &path);
+            for (keys, value) in table.get_values() {
+                self.value(&path, &keys, value);
+            }
+            return;
+        }
+        let field = EDITABLE
+            .iter()
+            .copied()
+            .find(|field| field.path == path)
+            .filter(|field| self.native || !matches!(field.kind, Kind::Base | Kind::Distro));
+        let display = match (field.map(|field| field.kind), value.as_str()) {
+            (Some(Kind::Base), Some(package)) => base_label(package, self.text),
+            (Some(Kind::Compression), Some(value)) => {
+                compression_label(value, self.text).to_owned()
+            }
+            _ => display_value(value, self.text),
+        };
+        self.push(
+            span.start,
+            &path,
+            config_labels::field(self.text, &path),
+            display,
+            field,
+            false,
+        );
+    }
+}
+
+fn display_value(value: &Value, text: &Text) -> String {
+    if let Some(value) = value.as_str() {
+        display_string(value)
+    } else if let Some(value) = value.as_bool() {
+        flag_label(value, text).to_owned()
+    } else if let Some(array) = value.as_array() {
+        if array.is_empty() {
+            text.config.get("none").to_owned()
+        } else {
+            array
+                .iter()
+                .map(|value| display_value(value, text))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    } else {
+        value.to_string()
+    }
+}
+
+fn display_string(value: &str) -> String {
+    let mut display = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\n' => display.push(ch),
+            '\t' => display.push_str("    "),
+            ch if ch.is_control() => display.extend(ch.escape_default()),
+            ch => display.push(ch),
+        }
+    }
+    display
+}
+
+fn flag_label(flag: bool, text: &Text) -> &str {
+    text.config.get(if flag { "on" } else { "off" })
+}
+
+fn compression_label<'a>(value: &'a str, text: &'a Text) -> &'a str {
+    if value == "none" {
+        text.config.get("none")
+    } else {
+        value
+    }
+}
+
+fn base_label(package: &str, text: &Text) -> String {
+    let label = match RosFlavor::ALL.into_iter().find(|flavor| {
+        RosDistro::ALL
+            .into_iter()
+            .any(|distro| flavor.package(distro) == package)
+    }) {
+        Some(RosFlavor::RosBase) => "ros_base_minimal",
+        Some(RosFlavor::Desktop) => "ros_base_desktop",
+        None => return display_string(package),
+    };
+    format!("{} ({package})", text.config.get(label))
+}
+
+fn item_at<'a>(item: &'a Item, path: &[&str]) -> Option<&'a Item> {
+    path.iter()
+        .try_fold(item, |parent, key| parent.as_table_like()?.get(key))
+}
+
+pub(super) struct Menu {
+    pub title: String,
+    source: Rc<str>,
+    field: Field,
+    choices: Vec<(String, Option<Value>)>,
+    pub active: Option<usize>,
+}
+
+impl Menu {
+    pub fn rows(&self, text: &Text) -> Vec<Entry> {
+        self.choices
+            .iter()
+            .enumerate()
+            .map(|(index, (label, _))| {
+                let mut row = Entry::link(label);
+                if Some(index) == self.active {
+                    row.cells[1] = text.config.get("current").to_owned();
+                }
+                row
+            })
+            .collect()
+    }
+
+    pub fn change(&self, index: usize) -> Option<Change> {
+        if Some(index) == self.active {
+            return None;
+        }
+        let (label, value) = self.choices.get(index)?;
+        Some(Change {
+            title: self.title.clone(),
+            label: label.clone(),
+            source: Rc::clone(&self.source),
+            field: self.field,
+            value: value.clone(),
+        })
+    }
+}
+
+pub(super) struct NameEdit {
+    pub title: String,
+    source: Rc<str>,
+    value: String,
+    cursor: usize,
+    pub error: Option<String>,
+}
+
+impl NameEdit {
+    pub fn input(&self) -> (&str, &str) {
+        self.value.split_at(self.cursor)
+    }
+
+    pub fn edit_key(&mut self, key: KeyEvent) {
+        let previous = self.value[..self.cursor]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(index, _)| index);
+        let next = self.cursor
+            + self.value[self.cursor..]
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8);
+        match key.code {
+            KeyCode::Left => self.cursor = previous,
+            KeyCode::Right => self.cursor = next,
+            KeyCode::Home => self.cursor = 0,
+            KeyCode::End => self.cursor = self.value.len(),
+            KeyCode::Backspace => {
+                self.value.drain(previous..self.cursor);
+                self.cursor = previous;
+            }
+            KeyCode::Delete => {
+                self.value.drain(self.cursor..next);
+            }
+            KeyCode::Char(ch)
+                if !ch.is_control()
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                self.value.insert(self.cursor, ch);
+                self.cursor += ch.len_utf8();
+            }
+            _ => return,
+        }
+        self.error = None;
+    }
+
+    pub fn change(&self) -> Change {
+        Change {
+            title: self.title.clone(),
+            label: self.value.clone(),
+            source: Rc::clone(&self.source),
+            field: NAME,
+            value: Some(Value::from(self.value.as_str())),
+        }
+    }
+}
+
+pub(super) struct Change {
+    pub title: String,
+    pub label: String,
+    pub source: Rc<str>,
+    field: Field,
+    value: Option<Value>,
+}
+
+impl Change {
+    pub fn requires_apply(&self) -> bool {
+        matches!(self.field.kind, Kind::Distro | Kind::Base)
+    }
+
+    pub fn edit(self) -> Result<String> {
+        if self.field == NAME {
+            let document = ImDocument::parse(self.source.as_ref())?;
+            let current = item_at(document.as_item(), NAME.path).context("missing project name")?;
+            let value = self.value.context("missing new project name")?;
+            let mut updated = self.source.to_string();
+            if current.as_str() != value.as_str() {
+                let span = current.span().context("missing project name location")?;
+                updated.replace_range(span, &value.to_string());
+            }
+            return Ok(updated);
+        }
+        let mut document = self.source.parse::<DocumentMut>()?;
+        if self.field.kind == Kind::Distro {
+            let previous = item_at(document.as_item(), DISTRO.path)
+                .and_then(Item::as_str)
+                .context("missing ROS distribution")?
+                .parse::<RosDistro>()?;
+            let distro = self
+                .value
+                .as_ref()
+                .and_then(Value::as_str)
+                .context("missing ROS distribution")?
+                .parse::<RosDistro>()?;
+            let ubuntu_path = &["environment", "native", "ubuntu"];
+            if item_at(document.as_item(), ubuntu_path).and_then(Item::as_str)
+                == Some(previous.default_ubuntu())
+            {
+                update(
+                    &mut document,
+                    ubuntu_path,
+                    Some(Value::from(distro.default_ubuntu())),
+                )?;
+            }
+            if let Some(package) = item_at(document.as_item(), BASE.path)
+                .and_then(Item::as_str)
+                .and_then(|package| package.strip_prefix(&format!("ros-{previous}-")))
+            {
+                let package = Value::from(format!("ros-{distro}-{package}"));
+                update(&mut document, BASE.path, Some(package))?;
+            }
+        }
+        update(&mut document, self.field.path, self.value)?;
+        Ok(document.to_string())
+    }
+}
+
+fn update(document: &mut DocumentMut, path: &[&str], value: Option<Value>) -> Result<()> {
+    let (&key, parents) = path.split_last().context("missing configuration key")?;
+    let mut parent = document.as_item_mut();
+    for part in parents {
+        let table = parent
+            .as_table_like_mut()
+            .context("expected a TOML table")?;
+        if !table.contains_key(part) {
+            table.insert(part, Item::Table(Table::new()));
+        }
+        parent = table.get_mut(part).context("missing TOML table")?;
+    }
+    let table = parent
+        .as_table_like_mut()
+        .context("expected a TOML table")?;
+    match value {
+        Some(mut value) => {
+            if let Some(existing) = table.get_mut(key).and_then(Item::as_value_mut) {
+                *value.decor_mut() = existing.decor().clone();
+                *existing = value;
+            } else {
+                table.insert(key, Item::Value(value));
+            }
+        }
+        None => {
+            table.remove(key);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/config.rs"]
+mod tests;

@@ -2,6 +2,8 @@
 
 mod actions;
 mod app;
+mod config;
+mod config_labels;
 mod dashboard;
 mod log_view;
 mod logs;
@@ -15,7 +17,7 @@ mod text;
 mod view;
 
 use app::{LOG_KEY, PROCESS_KEY};
-use navigation::{InstallPage, DEBUG_TAB, HELP_TAB};
+use navigation::{InstallPage, CONFIG_TAB, DEBUG_TAB, HELP_TAB};
 
 pub use actions::Action;
 pub use rospm_core::run::DEBUG_TOOLS;

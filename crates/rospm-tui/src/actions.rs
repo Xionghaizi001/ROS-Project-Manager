@@ -45,12 +45,17 @@ pub(super) enum PendingConfirmation {
     Build {
         rebuild: bool,
     },
+    SaveConfig(Box<crate::config::Change>),
     InstallDebugTool {
         package: String,
     },
 }
 
 impl PendingConfirmation {
+    pub(super) fn requires_confirmation(&self) -> bool {
+        !matches!(self, Self::SaveConfig(change) if !change.requires_apply())
+    }
+
     pub(super) fn prompt(&self, text: &Text) -> String {
         match self {
             Self::Action(action) => {
@@ -60,6 +65,11 @@ impl PendingConfirmation {
             Self::AddProjectConda { name, .. } => {
                 text.confirm_project_conda.replace("{name}", name)
             }
+            Self::SaveConfig(change) => text
+                .config
+                .get("apply")
+                .replace("{field}", &change.title)
+                .replace("{value}", &change.label),
             Self::Build { rebuild: true } => text.confirm_rebuild.clone(),
             Self::Build { rebuild: false } => text.confirm_build.clone(),
             Self::InstallDebugTool { package } => {
@@ -235,6 +245,53 @@ pub(super) fn execute_pending_confirmation<B: ratatui::backend::Backend + Write>
     let Some(pending) = confirmation.take() else {
         return Ok(());
     };
+    let (pending, saved_config) = match pending {
+        PendingConfirmation::SaveConfig(change) => {
+            let Some(project) = dashboard.as_ref() else {
+                return Ok(());
+            };
+            let path = project.manifest.clone();
+            let apply = change.requires_apply();
+            let title = change.title.clone();
+            let result = dashboard::edit_manifest(&path, text.config.get("busy"), |_, contents| {
+                anyhow::ensure!(
+                    contents == change.source.as_ref(),
+                    "{}",
+                    text.config.get("changed")
+                );
+                let updated = change.edit()?;
+                Ok((updated != contents).then_some(updated))
+            });
+            match result {
+                Ok((manifest, contents)) => {
+                    *dashboard = Some(dashboard::Dashboard::from_manifest(
+                        path, manifest, &contents, text,
+                    ));
+                    *install_page = None;
+                }
+                Err(error) => {
+                    if let Some(InstallPage::EditName(editor)) = install_page {
+                        editor.error = Some(format!("{error:#}"));
+                    } else {
+                        *install_page = Some(InstallPage::Detail {
+                            title,
+                            body: format!("{error:#}"),
+                            return_to_ros: false,
+                        });
+                    }
+                }
+            }
+            *scroll = 0;
+            *focused_row =
+                first_selectable(dashboard.as_ref(), text, selected, install_page.as_ref());
+            *last_runtime_refresh = Instant::now();
+            if !apply || install_page.is_some() {
+                return Ok(());
+            }
+            (PendingConfirmation::Action(Action::Apply), true)
+        }
+        pending => (pending, false),
+    };
     let operation = match &pending {
         PendingConfirmation::Action(action) => task_operation(*action),
         PendingConfirmation::Build { rebuild: true } => Some(Operation::Rebuild),
@@ -250,14 +307,14 @@ pub(super) fn execute_pending_confirmation<B: ratatui::backend::Backend + Write>
             },
             |project| project.root.as_path(),
         ))?;
-        if show_task_result(
-            backend.task(&root, manifest, operation),
-            root,
-            install_page,
-            focused_row,
-            scroll,
-            text,
-        ) {
+        let result = backend.task(&root, manifest, operation).map_err(|error| {
+            if saved_config {
+                error.context(text.config.get("saved_apply_failed").to_owned())
+            } else {
+                error
+            }
+        });
+        if show_task_result(result, root, install_page, focused_row, scroll, text) {
             if let Some(project) = dashboard {
                 project.installing = true;
             }
@@ -266,8 +323,22 @@ pub(super) fn execute_pending_confirmation<B: ratatui::backend::Backend + Write>
     }
     match pending {
         PendingConfirmation::Action(operation) => {
-            execute_action(terminal, screen, action, operation)?;
+            execute_action(
+                terminal,
+                screen,
+                &mut |operation| {
+                    action(operation).map_err(|error| {
+                        if saved_config {
+                            error.context(text.config.get("saved_apply_failed").to_owned())
+                        } else {
+                            error
+                        }
+                    })
+                },
+                operation,
+            )?;
         }
+        PendingConfirmation::SaveConfig(_) => unreachable!(),
         PendingConfirmation::RecoverProject { path, conda } => {
             let root = path.parent().unwrap_or_else(|| Path::new("."));
             let recovered = lock_project(root, text).and_then(|lease| {
@@ -275,7 +346,7 @@ pub(super) fn execute_pending_confirmation<B: ratatui::backend::Backend + Write>
                     .map(|manifest| (manifest, lease))
             });
             match recovered {
-                Ok((manifest, lease)) => {
+                Ok(((manifest, contents), lease)) => {
                     if let Some(name) =
                         conda.filter(|name| dashboard::conda_project_name(&manifest) == Some(name))
                     {
@@ -284,7 +355,9 @@ pub(super) fn execute_pending_confirmation<B: ratatui::backend::Backend + Write>
                             name,
                         });
                     }
-                    *dashboard = Some(dashboard::Dashboard::from_manifest(path, manifest, text));
+                    *dashboard = Some(dashboard::Dashboard::from_manifest(
+                        path, manifest, &contents, text,
+                    ));
                     *project_lock = Some(lease);
                     *install_page = None;
                 }
@@ -304,8 +377,10 @@ pub(super) fn execute_pending_confirmation<B: ratatui::backend::Backend + Write>
         }
         PendingConfirmation::AddProjectConda { path, name } => {
             match dashboard::add_conda(&path, &name, &text.project_recovery_busy) {
-                Ok(manifest) => {
-                    *dashboard = Some(dashboard::Dashboard::from_manifest(path, manifest, text));
+                Ok((manifest, contents)) => {
+                    *dashboard = Some(dashboard::Dashboard::from_manifest(
+                        path, manifest, &contents, text,
+                    ));
                 }
                 Err(error) => {
                     *install_page = Some(InstallPage::Detail {

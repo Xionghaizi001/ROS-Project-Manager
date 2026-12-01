@@ -114,7 +114,9 @@ rospm build --conda-prefix /path/to/env
 
 对于 rospm 安装的 Miniforge，可用 `rospm conda set-default` 设为当前用户的默认 Conda，或用 `rospm conda remove-path` 撤销。TUI 的「安装 → Conda」也提供对应操作。设置对新启动的 Bash、Zsh、Fish 会话生效。
 
-`env`、`shell`、`build`、`run` 可用 `--venv` 选择清单同级已有 `.venv`，或用 `--venv-path PATH` 选择已有路径。环境须使用匹配 ROS 的系统 Python 并启用 `--system-site-packages`；不会隐式创建或安装依赖。可用 `rospm venv create` 显式创建项目环境，`--uv` 选择已有 uv 工具，`--dry-run` 预览；已有路径不会覆盖，失败残留不会自动删除。
+在 `rospm.toml` 的 `[build]` 中设定 `venv = true`，`rospm apply` 会复用清单同级的有效 `.venv`，或在 ROS 依赖就绪后用系统 Python 创建。该字段只用于 native，默认 `false`。`rospm init --from-env` 会记录已检测到的项目 venv。
+
+`env`、`shell`、`build`、`run` 可用 `--venv` 选择清单同级已有 `.venv`，或用 `--venv-path PATH` 选择已有路径。环境须使用匹配 ROS 的系统 Python 并启用 `--system-site-packages`。可用 `rospm venv create` 单独创建项目环境，`--uv` 选择已有 uv 工具，`--dry-run` 预览。已有路径和失败残留都会保留。
 
 ```sh
 rospm build --venv
@@ -122,7 +124,7 @@ rospm run --venv package/node
 rospm shell --venv
 ```
 
-显式 venv 覆盖清单 Conda；不传参数则保持原有行为。所选 venv 会清除继承的 Conda/Python 路径并从系统 PATH 组装环境。可用 `rospm venv install --venv -r requirements.txt` 安装显式依赖文件，`--uv` 选择 uv 后端，`--dry-run` 预览。现有 pip 字段只记录，`apply --locked` 不重放 venv，`pyproject.toml` / `uv.lock` 不自动同步。
+显式 venv 覆盖清单 Conda。所选 venv 会清除继承的 Conda/Python 路径并从系统 PATH 组装环境。可用 `rospm venv install --venv -r requirements.txt` 安装显式依赖文件，`--uv` 选择 uv 后端，`--dry-run` 预览。`apply --locked` 同样读取 `build.venv`，创建时需要平台锁中记录或主机已安装的 `python3-venv`。venv 内的包仍通过显式依赖文件安装。
 
 `rospm check --venv --strict`、`rospm verify --venv` 和 `rospm doctor --venv --no-network` 可诊断所选环境与旧 CMake Python 缓存；`verify` 仍需要锁文件，venv 就绪不代表其依赖已锁定。
 

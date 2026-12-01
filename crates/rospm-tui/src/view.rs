@@ -1,6 +1,7 @@
 //! Three horizontal regions: project title, workflow tabs, and page content.
 use crate::{
-    dashboard::Dashboard, pages, Action, InstallPage, Text, HELP_TAB, LOG_KEY, PROCESS_KEY,
+    dashboard::Dashboard, pages, Action, InstallPage, Text, CONFIG_TAB, HELP_TAB, LOG_KEY,
+    PROCESS_KEY,
 };
 use ratatui::{
     layout::{Alignment, Constraint, Layout, Rect},
@@ -37,8 +38,15 @@ pub(crate) enum FooterAction {
 pub(crate) fn footer_items(
     install_page: Option<&InstallPage>,
     selected: usize,
+    has_project: bool,
     text: &Text,
 ) -> Vec<(String, FooterAction)> {
+    if matches!(install_page, Some(InstallPage::EditName(_))) {
+        return vec![
+            (text.config.get("save_name").to_owned(), FooterAction::Open),
+            (text.confirm_cancel.clone(), FooterAction::Back),
+        ];
+    }
     if matches!(install_page, Some(InstallPage::CliHelp)) {
         return vec![
             (text.footer_scroll_up.clone(), FooterAction::ScrollUp),
@@ -46,10 +54,13 @@ pub(crate) fn footer_items(
             (text.footer_back.clone(), FooterAction::Back),
         ];
     }
-    let mut items = vec![
-        (text.footer_select.clone(), FooterAction::Select),
-        (text.footer_open.clone(), FooterAction::Open),
-    ];
+    let mut items = Vec::new();
+    if selected != CONFIG_TAB || install_page.is_some() || has_project {
+        items.extend([
+            (text.footer_select.clone(), FooterAction::Select),
+            (text.footer_open.clone(), FooterAction::Open),
+        ]);
+    }
     if install_page.is_none() {
         items.extend([
             (text.footer_tabs.clone(), FooterAction::ChangeTab),
@@ -172,7 +183,7 @@ pub(crate) fn footer_action_at(
     }
     let column = column - log_width;
     let width = width - log_width;
-    let items = footer_items(install_page, selected, text);
+    let items = footer_items(install_page, selected, has_project, text);
     let measure = |label: &str| Span::raw(label).width() + 2;
     if confirmation || (install_page.is_none() && matches!(selected, 0 | 1 | 2 | 5)) {
         let left_width = items.iter().map(|(label, _)| measure(label)).sum::<usize>();
@@ -237,6 +248,10 @@ pub(crate) fn draw(
     process_count: Option<usize>,
     confirmation: Option<String>,
 ) {
+    let name_editor = match install_page {
+        Some(InstallPage::EditName(editor)) => Some(editor),
+        _ => None,
+    };
     let areas = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -306,14 +321,38 @@ pub(crate) fn draw(
                 format!("{} / {tool}", text.tabs[selected])
             }
             Some(InstallPage::Shell) => "Shell".into(),
+            Some(InstallPage::Config(menu)) => {
+                format!("{} / {}", text.tabs[selected], menu.title)
+            }
+            Some(InstallPage::EditName(_)) => text.tabs[selected].clone(),
             Some(InstallPage::CliHelp) => format!("{} / {}", text.tabs[HELP_TAB], text.cli_help),
             None => text.tabs[selected].clone(),
         });
     let inner = block.inner(content);
     frame.render_widget(block, content);
+    let mut table_area = inner;
+    if let Some(editor) = name_editor {
+        let input_height = inner.height.min(1);
+        table_area.height -= input_height;
+        draw_name_input(
+            frame,
+            Rect::new(inner.x, table_area.bottom(), inner.width, input_height),
+            editor,
+        );
+        if let Some(error) = &editor.error {
+            let error_height = table_area.height.min(2);
+            table_area.height -= error_height;
+            frame.render_widget(
+                Paragraph::new(error.as_str())
+                    .style(Style::default().fg(Color::Red))
+                    .wrap(Wrap { trim: true }),
+                Rect::new(inner.x, table_area.bottom(), inner.width, error_height),
+            );
+        }
+    }
     let rows = pages::rows(dashboard, text, selected, install_page);
     if !rows.is_empty() {
-        crate::table::draw(frame, inner, rows, text, scroll, focused);
+        crate::table::draw(frame, table_area, rows, text, scroll, focused);
     }
     let log_button = log_button(text);
     let footer_areas = Layout::horizontal([
@@ -322,7 +361,7 @@ pub(crate) fn draw(
     ])
     .split(areas[3]);
     frame.render_widget(Paragraph::new(log_button), footer_areas[0]);
-    let navigation = footer_items(install_page, selected, text);
+    let navigation = footer_items(install_page, selected, dashboard.is_some(), text);
     let actions = (confirmation.is_some()
         || (install_page.is_none() && matches!(selected, 0 | 1 | 2 | 5)))
     .then(|| action_items(selected, dashboard.is_some(), confirmation.is_some(), text));
@@ -337,6 +376,41 @@ pub(crate) fn draw(
     if let Some(prompt) = confirmation {
         draw_popup(frame, content, &text.confirm_action, prompt);
     }
+}
+
+fn draw_name_input(frame: &mut ratatui::Frame<'_>, area: Rect, editor: &crate::config::NameEdit) {
+    if area.is_empty() {
+        return;
+    }
+    let (before, after) = editor.input();
+    let label = Span::raw(format!("{}: ", editor.title));
+    let label_width = label.width().min(usize::from(area.width.saturating_sub(3))) as u16;
+    let mut input = area;
+    input.x += label_width;
+    input.width -= label_width;
+    let style = Style::default().add_modifier(Modifier::REVERSED);
+    frame.render_widget(
+        Paragraph::new(label).style(style),
+        Rect {
+            width: label_width,
+            ..area
+        },
+    );
+    let mut start = before.len();
+    let mut visible_width = 0;
+    for (index, ch) in before.char_indices().rev() {
+        visible_width += Span::raw(&before[index..index + ch.len_utf8()]).width();
+        if visible_width >= usize::from(input.width) {
+            break;
+        }
+        start = index;
+    }
+    let before = &before[start..];
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![Span::raw(before), Span::raw(after)])).style(style),
+        input,
+    );
+    frame.set_cursor_position((input.x + Span::raw(before).width() as u16, input.y));
 }
 
 pub(crate) fn draw_popup(frame: &mut ratatui::Frame<'_>, area: Rect, title: &str, body: String) {
@@ -423,6 +497,10 @@ pub(crate) fn table_area(area: ratatui::layout::Rect) -> ratatui::layout::Rect {
         .borders(Borders::ALL)
         .inner(page_content_area(area))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/name_input.rs"]
+mod name_input_tests;
 
 #[cfg(test)]
 mod tests {
@@ -552,7 +630,7 @@ mod tests {
             footer_quit: "q 退出".into(),
             ..Text::default()
         };
-        let items = footer_items(None, 3, &text);
+        let items = footer_items(None, 3, true, &text);
         let total = items
             .iter()
             .map(|(label, _)| Span::raw(label.as_str()).width() + 2)

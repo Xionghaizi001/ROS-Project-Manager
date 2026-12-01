@@ -1629,6 +1629,71 @@ fn venv_creation_preview_is_read_only_and_refuses_existing_paths() {
 }
 
 #[test]
+fn native_apply_restores_only_the_configured_project_venv() {
+    let root = std::env::temp_dir().join(format!("rospm-venv-restore-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let manifest_path = root.join("rospm.toml");
+    let host = ready_host();
+    let plan_apply = |m: &Manifest, lock: Option<&Lock>| {
+        provider::for_manifest(m).plan_apply(&Context {
+            root: &root,
+            locked: lock.is_some(),
+            lock,
+            ..ctx(m, &host)
+        })
+    };
+
+    for flag in ["", "\n[build]\nvenv = false\n"] {
+        let m = Manifest::parse(&format!("{FULL}{flag}"), &manifest_path).unwrap();
+        assert!(!plan_apply(&m, None).unwrap().render().contains(".venv"));
+    }
+    let m = Manifest::parse(&format!("{FULL}\n[build]\nvenv = true\n"), &manifest_path).unwrap();
+    assert!(
+        Manifest::parse(&m.to_toml().unwrap(), &manifest_path)
+            .unwrap()
+            .build
+            .venv
+    );
+    let plan = plan_apply(&m, None).unwrap();
+    let preview = plan.render();
+    assert!(preview.find("python3-venv").unwrap() < preview.find("venv.create_command").unwrap());
+    plan.execute(true, &mut Vec::new()).unwrap();
+    assert!(!root.join(".venv").exists());
+
+    let mut lock = locked(None, None);
+    assert!(plan_apply(&m, Some(&lock))
+        .unwrap_err()
+        .to_string()
+        .contains("venv.lock_missing_apt"));
+    lock.apt.push(LockedApt {
+        platform: Platform::LinuxX86_64,
+        name: "python3-venv".into(),
+        version: "3.12.3-0ubuntu2".into(),
+        sha256: None,
+    });
+    let preview = plan_apply(&m, Some(&lock)).unwrap().render();
+    assert!(
+        preview.find("python3-venv=3.12.3-0ubuntu2").unwrap()
+            < preview.find("venv.create_command").unwrap()
+    );
+
+    let target = root.join(".venv");
+    std::fs::create_dir_all(target.join("bin")).unwrap();
+    assert!(plan_apply(&m, None).is_err());
+    std::fs::write(
+        target.join("pyvenv.cfg"),
+        "include-system-site-packages = true\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("/usr/bin/python3", target.join("bin/python")).unwrap();
+    assert!(!plan_apply(&m, None)
+        .unwrap()
+        .render()
+        .contains("venv.create_command"));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn venv_install_preview_requires_target_and_regular_input_without_writes() {
     let root = std::env::temp_dir().join(format!("rospm-install-preview-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

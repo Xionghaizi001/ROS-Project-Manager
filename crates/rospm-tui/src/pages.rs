@@ -1,7 +1,15 @@
 //! Page data stays independent of terminal drawing and column widths.
-use crate::{dashboard::Dashboard, InstallPage, Text, DEBUG_TAB, DEBUG_TOOLS, HELP_TAB};
-use rospm_core::{conda::ToolInstallation, manifest::ProviderKind, probe::Status, run::TargetKind};
+use crate::{
+    dashboard::Dashboard, InstallPage, Text, CONFIG_TAB, DEBUG_TAB, DEBUG_TOOLS, HELP_TAB,
+};
+use rospm_core::{
+    conda::ToolInstallation,
+    manifest::{ProviderKind, MANIFEST_FILE},
+    probe::Status,
+    run::TargetKind,
+};
 
+#[derive(Clone)]
 pub(crate) struct Entry {
     pub cells: [String; 3],
     pub status: Option<Status>,
@@ -54,6 +62,20 @@ pub(crate) fn rows(
     }
     if let Some(InstallPage::Run(page)) = install_page {
         return page.rows(text);
+    }
+    if let Some(InstallPage::Config(menu)) = install_page {
+        return menu.rows(text);
+    }
+    if tab == CONFIG_TAB && matches!(install_page, None | Some(InstallPage::EditName(_))) {
+        return match dashboard {
+            Some(project) => std::iter::once(Entry::value(
+                MANIFEST_FILE,
+                project.manifest.display().to_string(),
+            ))
+            .chain(project.config.rows.iter().map(|(row, _)| row.clone()))
+            .collect(),
+            None => vec![Entry::value(MANIFEST_FILE, &text.manifest_search)],
+        };
     }
     if let Some(InstallPage::DebugToolMissing { package, .. }) = install_page {
         let mut row = Entry::link(&text.debug_install);
@@ -324,6 +346,7 @@ pub(crate) fn rows(
     }
     rows
 }
+
 fn heading(rows: &mut Vec<Entry>, title: &str) {
     let mut row = Entry::value(title, "");
     row.heading = true;
@@ -353,6 +376,7 @@ mod tests {
     fn ros_entry_opens_a_separate_plan_page() {
         let mut dashboard = Dashboard {
             manifest: "rospm.toml".into(),
+            config: Default::default(),
             project: "test".into(),
             provider: Default::default(),
             conda: "system".into(),
@@ -412,6 +436,7 @@ mod tests {
     fn component_entry_requires_ros_and_lists_scanned_packages() {
         let mut dashboard = Dashboard {
             manifest: "rospm.toml".into(),
+            config: Default::default(),
             project: "test".into(),
             provider: Default::default(),
             conda: "system".into(),

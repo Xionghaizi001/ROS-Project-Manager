@@ -11,6 +11,7 @@ use crate::{dashboard, pages, runs, table, view, Text, DEBUG_TOOLS};
 
 pub(super) const DEBUG_TAB: usize = 4;
 pub(super) const HELP_TAB: usize = 6;
+pub(super) const CONFIG_TAB: usize = 7;
 
 pub(super) enum InstallPage {
     Ros,
@@ -35,6 +36,8 @@ pub(super) enum InstallPage {
     },
     Shell,
     CliHelp,
+    Config(crate::config::Menu),
+    EditName(crate::config::NameEdit),
 }
 
 impl InstallPage {
@@ -94,6 +97,12 @@ pub(super) fn refresh_project(
         *install_page = Some(InstallPage::scan_projects(manifest)?);
         return Ok(());
     }
+    if matches!(
+        install_page,
+        Some(InstallPage::Config(_) | InstallPage::EditName(_))
+    ) {
+        *install_page = None;
+    }
     if let Some(page) = install_page {
         page.refresh();
     }
@@ -123,12 +132,12 @@ pub(super) fn open_project(
     };
     let path = project.manifest.clone();
     let opened = match dashboard::read_manifest(&path) {
-        Ok(manifest) => {
+        Ok((manifest, contents)) => {
             let conda = project
                 .conda
                 .as_deref()
                 .filter(|name| dashboard::conda_project_name(&manifest) == Some(*name));
-            let project = dashboard::Dashboard::from_manifest(path, manifest, text);
+            let project = dashboard::Dashboard::from_manifest(path, manifest, &contents, text);
             lock_project(&project.root, text).map(|lease| (project, lease, conda))
         }
         Err(error) if dashboard::can_recover(&error) => {
@@ -222,9 +231,11 @@ pub(super) fn move_focus(
     };
     let index = selectable[next];
     *focused = Some(index);
-    if (matches!(tab, 3 | DEBUG_TAB) && install_page.is_none()
-        || matches!(install_page, Some(InstallPage::Run(page)) if page.is_processes()))
-        && next != 0
+    if tab == CONFIG_TAB
+        && (install_page.is_none() || matches!(install_page, Some(InstallPage::Config(_))))
+        || (matches!(tab, 3 | DEBUG_TAB) && install_page.is_none()
+            || matches!(install_page, Some(InstallPage::Run(page)) if page.is_processes()))
+            && next != 0
     {
         let area = view::table_area(ratatui::layout::Rect::new(0, 0, size.width, size.height));
         table::reveal_row(area, &rows, text, scroll, index);
@@ -243,6 +254,10 @@ pub(super) fn activate(
     selected: usize,
     confirmation: &mut Option<PendingConfirmation>,
 ) {
+    if let Some(InstallPage::EditName(editor)) = install_page {
+        *confirmation = Some(PendingConfirmation::SaveConfig(Box::new(editor.change())));
+        return;
+    }
     let rows = pages::rows(dashboard, text, selected, install_page.as_ref());
     let Some(index) = *focused else {
         return;
@@ -250,6 +265,47 @@ pub(super) fn activate(
     let Some(row) = rows.get(index).filter(|row| row.selectable) else {
         return;
     };
+    if let Some(InstallPage::Config(menu)) = install_page {
+        if let Some(change) = menu.change(index) {
+            *confirmation = Some(PendingConfirmation::SaveConfig(Box::new(change)));
+        }
+        return;
+    }
+    if selected == CONFIG_TAB && install_page.is_none() {
+        let Some(project) = dashboard else {
+            return;
+        };
+        let config = &project.config;
+        let Some(field) = index
+            .checked_sub(1)
+            .and_then(|i| config.rows.get(i))
+            .and_then(|(_, field)| *field)
+        else {
+            return;
+        };
+        if field == crate::config::NAME {
+            *install_page = Some(InstallPage::EditName(
+                config.edit_name(&project.project, text),
+            ));
+            return;
+        }
+        *install_page = match config.menu(field, text) {
+            Ok(menu) => {
+                *focused = menu.active.or(Some(0));
+                Some(InstallPage::Config(menu))
+            }
+            Err(error) => {
+                *focused = None;
+                Some(InstallPage::Detail {
+                    title: row.cells[0].clone(),
+                    body: format!("{error:#}"),
+                    return_to_ros: false,
+                })
+            }
+        };
+        *scroll = 0;
+        return;
+    }
     if let Some(InstallPage::Conda {
         action: Some(action),
         ..

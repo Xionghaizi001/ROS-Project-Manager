@@ -354,6 +354,24 @@ mod cache_tests {
     }
 }
 
+pub(crate) const APT_PACKAGE: &str = "python3-venv";
+
+/// Reuse a valid project environment, or use the existing creation plan.
+pub(crate) fn plan_restore(ctx: &Context) -> Result<Option<crate::plan::Plan>> {
+    let target = input_path(&ctx.root.join(".venv"), ctx.root)?;
+    match std::fs::symlink_metadata(&target) {
+        Ok(_) => {
+            validate_context(ctx)?;
+            resolve(&target, ctx.root)?;
+            Ok(None)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            plan_create(ctx, false).map(Some)
+        }
+        Err(error) => Err(Error::io(&target, error)),
+    }
+}
+
 /// Plan explicit creation of the fixed project directory. Execution never removes it.
 /// Frontends must hold the project WorkspaceLock while executing this plan.
 pub fn plan_create(ctx: &Context, uv: bool) -> Result<crate::plan::Plan> {

@@ -17,6 +17,7 @@ provider = "native"                      # native | pixi | docker
 # （已加载 ROS、全部 workspace、[env] 与 Conda 环境）。
 # [build]
 # verify = ["ros2 pkg list"]
+# venv = true                           # apply 时还原项目 .venv（native）
 
 # 可选：为所有 workspace 的构建选择已有 Conda 环境（native）。
 # [build.conda]

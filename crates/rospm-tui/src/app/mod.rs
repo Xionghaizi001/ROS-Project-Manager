@@ -78,6 +78,28 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
         } else {
             *project_lock = None;
         }
+        if confirmation
+            .as_ref()
+            .is_some_and(|pending| !pending.requires_confirmation())
+        {
+            execute_pending_confirmation(
+                &mut confirmation,
+                terminal,
+                screen,
+                active_manifest.as_deref(),
+                text,
+                &mut dashboard,
+                project_lock,
+                &mut install_page,
+                &mut focused_row,
+                &mut scroll,
+                selected,
+                &mut last_runtime_refresh,
+                build,
+                action,
+                task_backend(runs),
+            )?;
+        }
         if let Some(InstallPage::DebugToolMissing {
             install: requested, ..
         }) = &mut install_page
@@ -330,6 +352,12 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                             _ => {}
                         }
                         continue;
+                    }
+                    if let Some(InstallPage::EditName(editor)) = &mut install_page {
+                        if !matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
+                            editor.edit_key(key);
+                            continue;
+                        }
                     }
                     if let Some(InstallPage::Run(page)) = &mut install_page {
                         if page.edit_key(key) {
@@ -604,7 +632,10 @@ pub(super) fn loop_ui<B: ratatui::backend::Backend + Write>(
                         }
                         continue;
                     }
-                    if confirmation.is_some() && mouse.row != size.height.saturating_sub(1) {
+                    if (confirmation.is_some()
+                        || matches!(install_page, Some(InstallPage::EditName(_))))
+                        && mouse.row != size.height.saturating_sub(1)
+                    {
                         continue;
                     }
                     match mouse.kind {

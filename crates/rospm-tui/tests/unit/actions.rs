@@ -212,3 +212,78 @@ fn install_actions_use_task_operations_except_project_creation() {
     );
     assert_eq!(task_operation(Action::CreateProject), None);
 }
+
+#[test]
+fn config_save_immediately_or_submit_apply_after_confirmation() {
+    let root = std::env::temp_dir().join(format!(
+        "rospm-config-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("rospm.toml");
+    let manifest = include_str!("../../../rospm-core/tests/fixtures/minimal.toml");
+    std::fs::write(
+        &path,
+        format!("{manifest}\n[editor]\nvscode = false # preserve\n"),
+    )
+    .unwrap();
+    let text = Text::default();
+    let mut dashboard = dashboard::Dashboard::load(Some(&path), &text).unwrap();
+    let mut terminal = Terminal::with_options(
+        CrosstermBackend::new(Vec::new()),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+        },
+    )
+    .unwrap();
+    let screen = Cell::new(Screen::Active);
+    let mut backend = TaskBackend::default();
+    for (label, index, apply, expected) in [
+        ("VS Code", 0, false, "vscode = true # preserve"),
+        ("ROS base package", 2, true, "-desktop"),
+    ] {
+        let config = &dashboard.as_ref().unwrap().config;
+        let field = config
+            .rows
+            .iter()
+            .find_map(|(row, field)| (row.cells[0] == label).then_some(*field).flatten())
+            .unwrap();
+        let change = config.menu(field, &text).unwrap().change(index).unwrap();
+        let mut confirmation = Some(PendingConfirmation::SaveConfig(Box::new(change)));
+        assert_eq!(
+            confirmation.as_ref().unwrap().requires_confirmation(),
+            apply
+        );
+        assert!(!std::fs::read_to_string(&path).unwrap().contains(expected));
+        let mut page = None;
+        execute_pending_confirmation(
+            &mut confirmation,
+            &mut terminal,
+            &screen,
+            Some(&path),
+            &text,
+            &mut dashboard,
+            &mut None,
+            &mut page,
+            &mut None,
+            &mut 0,
+            crate::CONFIG_TAB,
+            &mut Instant::now(),
+            &mut |_| panic!("unexpected build"),
+            &mut |_| panic!("unexpected action"),
+            Some(&mut backend),
+        )
+        .unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains(expected));
+        assert_eq!(
+            backend.operations.as_slice(),
+            if apply { &[Operation::Apply][..] } else { &[] }
+        );
+        assert_eq!(matches!(page, Some(InstallPage::Run(_))), apply);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

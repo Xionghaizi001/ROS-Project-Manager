@@ -253,6 +253,9 @@ fn resolve_apt(ctx: &Context, notes: &mut Vec<Message>) -> Result<Vec<LockedApt>
     notes.extend(apt.replacements.iter().map(|r| r.notice(ctx.platform)));
     wanted.extend(apt.packages);
     wanted.extend(TOOLING.iter().map(|s| s.to_string()));
+    if m.build.venv {
+        wanted.push(crate::venv::APT_PACKAGE.to_owned());
+    }
     for w in &wanted {
         if !names.contains(w) {
             names.push(w.clone());
