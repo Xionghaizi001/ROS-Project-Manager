@@ -1,45 +1,49 @@
-# v1.1.1
+# v1.2.0
 
-TUI 的「调试」页可以检查、启动和安装常用 ROS 图形工具。受管 Conda 环境改用用户数据目录，rospm 安装的 Miniforge 也可以设为当前用户的默认 Conda。[查看完整提交差异](https://github.com/Xionghaizi001/ROS-Project-Manager/compare/v1.1.0...cdbe7c50435b993a54e6bcff81422296a58d0914)
+TUI 新增可编辑的项目配置表单，Shell 和任务接入使用独立的全屏页面，native 项目也可以在还原时准备 `.venv`。[查看本次 17 个功能与修复提交](https://github.com/Xionghaizi001/ROS-Project-Manager/compare/v1.1.1...0330eafe17e04b1214d099f88c8c65c8d6986f22)
 
 ## 新功能与改进
 
-- 在 native 项目的「调试」页查看工具状态并启动 `rqt`、`rviz2`、`rqt_graph`、`rqt_topic`、`rqt_publisher`、`rqt_service_caller`、`rqt_reconfigure` 和 `rqt_console`。工具加载项目的 ROS 发行版和 workspace overlay，并使用系统 Python 和 Qt。
-- 调试工具缺失时，可在 TUI 中确认安装对应 ROS 发行版的 apt 包，也可运行 `rospm deps install --tool <name>`。加上 `--dry-run` 可预览安装计划。
-- TUI 在界面内显示操作确认面板。按 Enter 确认、按 Esc 取消，也可点击底部相应按钮。
-- 在 `rospm.toml` 的 `[dependencies]` 中填写 `apt` 列表，常规 `rospm apply` 会为 native 项目安装其中声明的调试工具、可选组件等额外包。两种 `init` 模式均生成空列表，由项目开发者按需填写。
-- 新建的受管 Conda 环境默认存放在 `~/.local/share/rospm/conda/envs/`，支持 `XDG_DATA_HOME`，并按项目清单所在目录和 Conda 平台隔离。已有 `.rospm/conda/ready.sha256` 记录的项目继续使用原位置。
-- 可用 `rospm conda set-default` 将 rospm 安装的 Miniforge 设为当前用户的默认 Conda，再用 `rospm conda remove-path` 撤销。TUI 的「安装 → Conda」也提供这两项操作，设置对新启动的 Bash、Zsh 和 Fish 会话生效。
+- TUI 的「设置」页更名为「配置」，按表单展示 `rospm.toml`，可编辑项目名称、ROS 发行版和底包、可选 apt / pip 组件等字段。可选组件用逗号分隔，含逗号的版本约束可用单引号包裹，例如 `'numpy>=1.26,<2'`。保存前校验整个清单。
+- 在「配置 → 环境变量」中输入 `NAME=value` 新建变量，只输入 `NAME` 时值为空。编辑已有变量时按 `Ctrl+D` 并确认即可删除。
+- 项目清单缺失或损坏时，可在 TUI 确认重建，损坏的原文件会备份。打开项目时会显示加载提示。项目列表也会检查 `PATH` 上的 Conda，可将匹配项目名称的已有环境写入清单。
+- TUI 通过系统的图形 askpass 请求 sudo 授权，授权和系统步骤在后台处理，期间可继续浏览和查看日志。无图形会话时可执行已获免密码授权的步骤。
+- 构建、环境准备和依赖安装等请求提交后直接进入进程管理。接入任务或打开 Shell 时使用独立全屏页面。Shell 可用 `Ctrl+]` 或 `rospm background` 收起，也可从进程管理接回。进程管理会显示 Bash 会话最近执行的命令，记录保留到 TUI 退出。
+- native 项目可通过 `build.venv = true` 在 `rospm apply` 时复用或创建清单同级的 `.venv`。`init --from-env` 会记录检测到的有效项目 venv。`apply --locked` 创建环境时需要平台锁中记录 `python3-venv`，或主机已安装该包。
+- `rospm completions <shell>` 可为 Bash、Zsh、Fish、PowerShell 和 Elvish 生成补全脚本。帮助中的命令列表按字母顺序排列。
 
 ## 问题修复
 
-- 调整 TUI 切页和从外部命令返回时的屏幕恢复，减少 GNOME Terminal 中的闪烁。
-- 将 TUI 交互 Shell 中收起会话的命令更正为 `rospm background`。重新打开 Shell 可接回原会话。
+- 修复退出 TUI 时正在执行的系统步骤被中断，以及未打开项目时全局 Conda 任务状态停止更新的问题。
+- 修复进程管理的「结束」操作。Run 或 Shell 会话先收到 `SIGTERM`，两秒后仍未退出的进程会被清理。
+- 修复重新接入 Shell 时终端线框字符丢失的问题。
 
 ## 升级
 
-按架构选择 `rospm_1.1.1.x86`（x86_64）或 `rospm_1.1.1.arm64`（aarch64），替换原有可执行文件。现有 schema v1 的 `rospm.toml` 和 `rospm.lock` 可直接使用。[使用文档](https://github.com/Xionghaizi001/ROS-Project-Manager/blob/main/README.md)
+按架构选择 `rospm_1.2.0.x86`（x86_64）或 `rospm_1.2.0.arm64`（aarch64），替换原有可执行文件。清单与锁文件继续使用 schema v1。升级前可检查现有 `dependencies.apt` 和 `dependencies.pip`，新版会校验包名和依赖格式。[使用文档](https://github.com/Xionghaizi001/ROS-Project-Manager/blob/v1.2.0/README.md)
 
 ---
 
 ## English
 
-The TUI Debug page can check, launch, and install common ROS graphical tools. Managed Conda environments now use the user data directory, and you can set rospm-installed Miniforge as the current user's default Conda. [View the full comparison](https://github.com/Xionghaizi001/ROS-Project-Manager/compare/v1.1.0...cdbe7c50435b993a54e6bcff81422296a58d0914)
+The TUI adds an editable project configuration form and dedicated full-screen views for shell sessions and attached tasks. Native projects can also prepare a `.venv` during restore. [View the 17 feature and fix commits](https://github.com/Xionghaizi001/ROS-Project-Manager/compare/v1.1.1...0330eafe17e04b1214d099f88c8c65c8d6986f22)
 
 ### New features and improvements
 
-- For native projects, check tool status and launch `rqt`, `rviz2`, `rqt_graph`, `rqt_topic`, `rqt_publisher`, `rqt_service_caller`, `rqt_reconfigure`, and `rqt_console` from the Debug page. Tools load the project's ROS distribution and workspace overlays and use system Python and Qt.
-- When a debug tool is missing, confirm installation of the apt package for your ROS distribution in the TUI, or run `rospm deps install --tool <name>`. Add `--dry-run` to preview the installation plan.
-- The TUI displays an in-app confirmation panel. Press Enter to confirm or Esc to cancel, or click the corresponding footer button.
-- Declare extra apt packages, such as debugging tools and optional components, in `[dependencies].apt` in `rospm.toml`. A regular `rospm apply` installs the listed packages for native projects. Both `init` modes generate an empty list for project developers to fill in.
-- New managed Conda environments default to `~/.local/share/rospm/conda/envs/`, respect `XDG_DATA_HOME`, and are isolated by manifest directory and Conda platform. Projects with an existing `.rospm/conda/ready.sha256` marker continue to use their original location.
-- Run `rospm conda set-default` to set rospm-installed Miniforge as the current user's default Conda, or `rospm conda remove-path` to undo it. Both actions are available under Install → Conda in the TUI and apply to new Bash, Zsh, and Fish sessions.
+- The TUI Settings page is now Config. It shows `rospm.toml` as a form and lets you edit the project name, ROS distribution and base package, optional apt and pip components, and other supported fields. Use commas to separate optional components and single quotes around constraints that contain commas, such as `'numpy>=1.26,<2'`. The TUI validates the full manifest before saving.
+- Under Config → Environment Variables, enter `NAME=value` to add a variable. Enter `NAME` by itself to set an empty value. While editing an existing variable, press `Ctrl+D` and confirm to delete it.
+- Recreate a missing or damaged project manifest from the TUI after confirming. Damaged originals are backed up. The TUI shows a loading message when opening a project. The project list also checks Conda on `PATH` and lets you use an existing environment whose name matches the project.
+- The TUI uses the system's graphical askpass helper for sudo prompts. Authorization and system steps run in the background so you can browse and view logs. Passwordless sudo steps are available without a graphical session.
+- Build, environment setup, and dependency installation requests open Process Manager after submission. Attached tasks and shell sessions use dedicated full-screen views. Press `Ctrl+]` or run `rospm background` to hide the shell, then resume it from Process Manager. Process Manager shows the last command run in the Bash session and keeps it until the TUI exits.
+- Native projects can set `build.venv = true` to reuse or create a `.venv` next to the manifest during `rospm apply`. `init --from-env` records a valid project venv when it detects one. To create the environment with `apply --locked`, `python3-venv` must be included in the platform lock or already installed on the host.
+- `rospm completions <shell>` generates completion scripts for Bash, Zsh, Fish, PowerShell, and Elvish. Help lists commands in alphabetical order.
 
 ### Bug fixes
 
-- Updated screen restoration when switching TUI pages or returning from external commands to reduce flicker in GNOME Terminal.
-- Corrected the command for hiding an interactive shell session in the TUI to `rospm background`. Reopen Shell to resume the session.
+- Fixed interruptions to active system steps on TUI exit and stale global Conda task status when no project is open.
+- Fixed Terminate in Process Manager. Run and shell sessions receive `SIGTERM` first, and processes still running two seconds later are cleaned up.
+- Fixed missing box-drawing characters when reattaching to a shell.
 
 ### Upgrading
 
-Replace your existing executable with `rospm_1.1.1.x86` for x86_64 or `rospm_1.1.1.arm64` for aarch64. Existing schema v1 `rospm.toml` and `rospm.lock` files work as-is. [Usage documentation](https://github.com/Xionghaizi001/ROS-Project-Manager/blob/main/README.md)
+Replace your executable with `rospm_1.2.0.x86` for x86_64 or `rospm_1.2.0.arm64` for aarch64. Manifests and lockfiles continue to use schema v1. Review existing `dependencies.apt` and `dependencies.pip` entries before upgrading, as this version validates package names and dependency formats. [Usage documentation](https://github.com/Xionghaizi001/ROS-Project-Manager/blob/v1.2.0/README.md)
