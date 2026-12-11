@@ -932,7 +932,7 @@ init:
     repos_assigned: "workspaces：%{file} 分配给 %{workspace}（其仓库尚未导入）"
     invalid_package_xml: "workspaces.%{workspace}：%{file} 不是有效的 package.xml：%{error}"
     path_guessed: "workspaces.%{workspace}.path：%{file} 尚未导入到任何位置；路径 `%{path}` 为猜测值"
-    placeholder: "workspaces：未找到 `src/` 目录和 .repos 文件；已写入占位 workspace"
+    placeholder: "workspaces：未检测到工作空间，已写入占位 workspace"
   underlays:
     from_ament: "workspaces.*.underlays：叠加顺序来自 $AMENT_PREFIX_PATH：%{order}"
     unknown_order: "workspaces.*.underlays：有多个 workspace，但 $AMENT_PREFIX_PATH 中没有叠加顺序；请声明谁叠在谁之上"
@@ -960,7 +960,7 @@ draft:
   platforms_hint: "ARM 目标请加上 \"linux-aarch64\""
   ubuntu_hint: "默认为该发行版对应的 Ubuntu 版本"
   ros_base_hint: "或 ros-<distro>-desktop"
-  sources_hint: "没有匹配的 .repos 文件；纯本地源码可省略"
+  sources_hint: "需要导入源码时填写 .repos 路径，纯本地源码可省略"
   underlays_hint: "未探测到叠加顺序"
   mixins_hint: "colcon mixins 无法从环境中还原（决策 #8）"
   apt_hint: "项目开发者指定的额外 apt 包（如调试工具或可选功能包）"

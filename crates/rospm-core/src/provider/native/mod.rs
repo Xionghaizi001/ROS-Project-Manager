@@ -42,8 +42,8 @@ use crate::package_xml::WorkspacePackages;
 use crate::plan::{shell_quote, Command, Plan};
 use crate::platform::ubuntu_codename;
 use crate::probe::{
-    self, EnvReport, Status, DEFAULT_LOCALE_FILE, NATIVE_CORE_TOOLS, ROSDEP_DEFAULT_LIST,
-    ROS_APT_KEYRING, ROS_APT_LIST, ROS_APT_NEEDLE, ROS_KEY_FINGERPRINT,
+    self, EnvReport, Status, DEFAULT_LOCALE_FILE, ROSDEP_DEFAULT_LIST, ROS_APT_KEYRING,
+    ROS_APT_LIST, ROS_APT_NEEDLE, ROS_KEY_FINGERPRINT,
 };
 use crate::provider::{Context, Provider, Shell};
 use crate::repos::{same_git_url, ReposFile};

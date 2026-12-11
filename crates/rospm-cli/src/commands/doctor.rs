@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use rospm_core::msg;
 use rospm_core::net::{self, ProbeResult};
-use rospm_core::probe::{Host, DEFAULT_LOCALE_FILE, NATIVE_CORE_TOOLS, TOOLS};
+use rospm_core::probe::{Host, DEFAULT_LOCALE_FILE, TOOLS};
 
 use crate::i18n::{self, tr};
 
@@ -80,6 +80,7 @@ pub fn doctor(global: &Global, no_network: bool, venv: super::VenvArgs) -> Resul
     };
     let tools: Vec<ToolStatus> = TOOLS
         .iter()
+        .filter(|(tool, _)| *tool != "vcs" || host.vcs_detection)
         .map(|(tool, purpose)| ToolStatus {
             tool: tool.to_string(),
             purpose: tr(purpose),
@@ -88,7 +89,7 @@ pub fn doctor(global: &Global, no_network: bool, venv: super::VenvArgs) -> Resul
         .collect();
 
     // Core toolchain for the native provider must be present.
-    let core_ok = NATIVE_CORE_TOOLS.iter().all(|t| host.has_tool(t));
+    let core_ok = host.native_core_tools().all(|tool| host.has_tool(tool));
 
     let report = DoctorReport {
         ok: core_ok && environment.as_ref().is_none_or(|r| r.ready()),
@@ -231,7 +232,7 @@ pub fn doctor(global: &Global, no_network: bool, venv: super::VenvArgs) -> Resul
                 "{}",
                 msg!(
                     "cli.doctor.core_missing",
-                    tools = NATIVE_CORE_TOOLS.join(", ")
+                    tools = host.native_core_tools().collect::<Vec<_>>().join(", ")
                 )
             );
         }

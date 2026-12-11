@@ -64,9 +64,11 @@ apt = ["gcc-x86-64-linux-gnu", "g++-x86-64-linux-gnu"]
 fn init_from_env_writes_a_valid_manifest_that_check_accepts() {
     let dir = fixture("init");
     let manifest = dir.join("rospm.toml");
+    let config_home = enable_vcs_detection(&dir);
 
     let out = rospm()
         .current_dir(&dir)
+        .env("XDG_CONFIG_HOME", &config_home)
         .args(["init", "--from-env", "--json"])
         .output()
         .unwrap();
@@ -112,6 +114,7 @@ fn init_from_env_writes_a_valid_manifest_that_check_accepts() {
     // The drafted manifest passes `check`, and the host is probed.
     let out = rospm()
         .current_dir(&dir)
+        .env("XDG_CONFIG_HOME", &config_home)
         .args(["check", "--json"])
         .output()
         .unwrap();
@@ -139,11 +142,71 @@ fn init_from_env_writes_a_valid_manifest_that_check_accepts() {
     // --strict turns "not ready" into a non-zero exit; without it check is advisory.
     let out = rospm()
         .current_dir(&dir)
+        .env("XDG_CONFIG_HOME", &config_home)
         .args(["check", "--strict"])
         .output()
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("not ready"));
+}
+
+#[test]
+fn vcs_detection_requires_an_explicit_boolean_opt_in() {
+    let dir = fixture("vcs-detection");
+    let config_home = dir.join(".config");
+    let config_dir = config_home.join("rospm");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::write(
+        dir.join("rospm.toml"),
+        include_str!("../../rospm-core/tests/fixtures/minimal.toml"),
+    )
+    .unwrap();
+
+    let run = |args: &[&str]| {
+        let out = rospm()
+            .current_dir(&dir)
+            .env("XDG_CONFIG_HOME", &config_home)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        json(&out)
+    };
+    for (contents, enabled) in [
+        (None, false),
+        (Some("vcs_detection = false"), false),
+        (Some("vcs_detection = \"true\""), false),
+        (Some("vcs_detection = true\n["), false),
+        (Some("vcs_detection = true"), true),
+    ] {
+        if let Some(contents) = contents {
+            fs::write(config_dir.join("config.toml"), contents).unwrap();
+        }
+
+        let init = run(&[
+            "--manifest",
+            "detected.toml",
+            "init",
+            "--from-env",
+            "--force",
+        ]);
+        let workspace = &init["draft"]["workspaces"][0];
+        assert_eq!(workspace["packages"], 1, "{init}");
+        assert_eq!(
+            workspace["sources"].as_str(),
+            enabled.then_some("main.repos")
+        );
+
+        let check = run(&["check"]);
+        let rows = check["environment"]["items"].as_array().unwrap();
+        assert_eq!(rows.iter().any(|row| row["area"] == "source"), enabled);
+        assert_eq!(rows.iter().any(|row| row["subject"] == "vcs"), enabled);
+
+        let doctor = run(&["doctor", "--no-network"]);
+        let tools = doctor["tools"].as_array().unwrap();
+        assert_eq!(tools.iter().any(|tool| tool["tool"] == "vcs"), enabled);
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -457,6 +520,7 @@ fn apply_dry_run_plans_with_a_mirror_without_probing_the_network() {
 #[test]
 fn chinese_locale_localises_help_check_apply_and_errors() {
     let dir = fixture("zh");
+    let config_home = enable_vcs_detection(&dir);
 
     let out = rospm_zh().arg("--help").output().unwrap();
     assert!(out.status.success());
@@ -473,6 +537,7 @@ fn chinese_locale_localises_help_check_apply_and_errors() {
     // init --from-env: detected / TODO lines and the drafted file's comments.
     let out = rospm_zh()
         .current_dir(&dir)
+        .env("XDG_CONFIG_HOME", &config_home)
         .env("COLCON_DEFAULTS_FILE", dir.join("missing-defaults.yaml"))
         .args(["init", "--from-env"])
         .output()
@@ -493,7 +558,12 @@ fn chinese_locale_localises_help_check_apply_and_errors() {
     let manifest = rospm_core::manifest::Manifest::parse(&text, &dir.join("rospm.toml")).unwrap();
 
     // check: Chinese table, same exit codes as English.
-    let out = rospm_zh().current_dir(&dir).arg("check").output().unwrap();
+    let out = rospm_zh()
+        .current_dir(&dir)
+        .env("XDG_CONFIG_HOME", &config_home)
+        .arg("check")
+        .output()
+        .unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -506,6 +576,7 @@ fn chinese_locale_localises_help_check_apply_and_errors() {
     );
     let out = rospm_zh()
         .current_dir(&dir)
+        .env("XDG_CONFIG_HOME", &config_home)
         .args(["check", "--strict"])
         .output()
         .unwrap();
@@ -515,6 +586,7 @@ fn chinese_locale_localises_help_check_apply_and_errors() {
     // --json: key names and enum values stay English, free text follows the language.
     let out = rospm_zh()
         .current_dir(&dir)
+        .env("XDG_CONFIG_HOME", &config_home)
         .args(["check", "--json"])
         .output()
         .unwrap();

@@ -329,6 +329,8 @@ definition_sha256 = "sha256:…"             # 规范化环境定义的哈希
 
 全局选项：`--manifest <path>`、`--verbose`、`--json`（机器可读输出，供 GUI 与 CI 使用）、`--lang zh|en`。
 
+用户配置读取 `$XDG_CONFIG_HOME/rospm/config.toml`，未设置绝对路径时读取 `~/.config/rospm/config.toml`。仅顶层布尔值 `vcs_detection = true` 会启用 VCS 检测。开启后，`doctor` 和 native 环境检查探测 `vcs`，`check` 和 TUI 自动检查源码检出，`init --from-env` 和 TUI 发现或重建项目时自动识别 `.repos`。关闭时，可在项目清单中手动声明 `workspaces.<name>.sources`，供 `apply` 和 `lock` 使用。显式执行 `verify` 会核对锁文件中的源码修订。
+
 native 项目的 `[dependencies].apt` 由项目开发者按需填写，可列入调试工具、可选功能包和其他需要随项目环境安装的 apt 包。两种 `init` 模式均生成空列表。常规 `rospm apply` 按目标平台处理包名覆盖后安装列表中的包。
 
 诊断首期覆盖常见 GCC / Clang 语法、类型及缺头文件、CMake 包发现、链接库 / 符号缺失，以及 Python 语法、缩进、导入与 traceback 异常；自定义工具格式、交错 traceback、ExceptionGroup 树等不保证识别，依赖建议不自动安装依赖或修改源码。交互 shell 中自行运行的命令不在采集范围内。

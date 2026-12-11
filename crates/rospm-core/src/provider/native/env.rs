@@ -168,18 +168,18 @@ impl Native {
         );
 
         // Tools apply/build shell out to.
-        for tool in NATIVE_CORE_TOOLS.iter().chain(["apt-get"].iter()) {
+        for tool in host.native_core_tools().chain(["apt-get"]) {
             match host.tool(tool) {
                 Some(p) => r.push(
                     "tool",
-                    Message::text(*tool),
+                    Message::text(tool),
                     msg!("probe.present"),
                     p.display().to_string(),
                     Status::Ok,
                 ),
                 None => r.push(
                     "tool",
-                    Message::text(*tool),
+                    Message::text(tool),
                     msg!("probe.present"),
                     msg!("probe.tool.not_in_path"),
                     Status::Missing,
@@ -318,7 +318,7 @@ impl Native {
             let ws_path = ctx.root.join(&ws.path);
             let src = ws_path.join("src");
 
-            if let Some(sources) = &ws.sources {
+            if let Some(sources) = ws.sources.as_ref().filter(|_| host.vcs_detection) {
                 let file = ctx.root.join(sources);
                 if !file.is_file() {
                     r.push(

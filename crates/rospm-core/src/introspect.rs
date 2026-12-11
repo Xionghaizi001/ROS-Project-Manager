@@ -9,7 +9,7 @@
 //! - the host: `$ROS_DISTRO`, `/opt/ros/*`, `/etc/os-release`, installed ROS
 //!   metapackages, `$AMENT_PREFIX_PATH` (for the overlay order), ROS-related
 //!   environment variables, `$COLCON_DEFAULTS_FILE`;
-//! - the project directory: `*.repos` files, directories with a `src/`,
+//! - the project directory: `*.repos` files when enabled, directories with a `src/`,
 //!   `package.xml` files, `pixi.toml`, `.vscode/`, `.idea/`, `.devcontainer/`.
 //!
 //! Nothing here shells out except through [`PackageDb`].
@@ -101,6 +101,7 @@ pub struct HostFacts {
     pub env: BTreeMap<String, String>,
     pub colcon_defaults_file: Option<PathBuf>,
     pub packages: PackageDb,
+    pub vcs_detection: bool,
 }
 
 impl HostFacts {
@@ -125,6 +126,7 @@ impl HostFacts {
                 .collect(),
             colcon_defaults_file: var("COLCON_DEFAULTS_FILE").map(PathBuf::from),
             packages: host.packages.clone(),
+            vcs_detection: host.vcs_detection,
         }
     }
 
@@ -139,6 +141,7 @@ impl HostFacts {
             env: BTreeMap::new(),
             colcon_defaults_file: None,
             packages: PackageDb::Unavailable,
+            vcs_detection: false,
         }
     }
 }
@@ -541,6 +544,7 @@ mod tests {
         let mut facts = HostFacts::empty();
         facts.platform = Some(Platform::LinuxX86_64);
         facts.ros_distro_env = Some("humble".into());
+        facts.vcs_detection = true;
         facts.os = Some(OsRelease::parse("ID=ubuntu\nVERSION_ID=\"22.04\"\n"));
         facts.installed_distros = vec!["humble".into()];
         facts.ament_prefix_path = vec![
@@ -611,7 +615,9 @@ mod tests {
             "repositories:\n  ros2/demos:\n    type: git\n    url: https://github.com/ros2/demos.git\n",
         )
         .unwrap();
-        let d = draft(&root, &HostFacts::empty());
+        let mut facts = HostFacts::empty();
+        facts.vcs_detection = true;
+        let d = draft(&root, &facts);
         assert_eq!(d.workspaces.len(), 1);
         assert_eq!(d.workspaces[0].name, "main");
         assert_eq!(d.workspaces[0].path, PathBuf::from("ws"));
@@ -631,7 +637,9 @@ mod tests {
         )
         .unwrap();
         pkg(&root.join("src/x"), "x", &[]);
-        let d = draft(&root, &HostFacts::empty());
+        let mut facts = HostFacts::empty();
+        facts.vcs_detection = true;
+        let d = draft(&root, &facts);
         assert_eq!(d.workspaces.len(), 1);
         assert_eq!(d.workspaces[0].path, PathBuf::from("."));
         assert!(d.workspaces[0].sources.is_none());

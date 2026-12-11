@@ -57,6 +57,12 @@ rospm --manifest examples/minimal/rospm.toml apply --dry-run
 rospm --manifest examples/minimal/rospm.toml build --dry-run
 ```
 
+VCS 检测默认关闭。在 `~/.config/rospm/config.toml` 顶层加入以下配置，可开启 `.repos` 自动发现、源码检出检查及 `vcs` 工具探测。`XDG_CONFIG_HOME` 为绝对路径时，读取 `$XDG_CONFIG_HOME/rospm/config.toml`。
+
+```toml
+vcs_detection = true
+```
+
 将清单、锁文件、源码入口及引用的配置文件纳入版本控制。在另一台匹配的机器上，备齐这些文件后执行：
 
 ```sh

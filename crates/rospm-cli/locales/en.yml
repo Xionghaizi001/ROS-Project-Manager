@@ -937,7 +937,7 @@ init:
     repos_assigned: "workspaces: %{file} assigned to %{workspace} (its repositories are not imported yet)"
     invalid_package_xml: "workspaces.%{workspace}: %{file} is not a valid package.xml: %{error}"
     path_guessed: "workspaces.%{workspace}.path: %{file} is not imported anywhere; path `%{path}` is a guess"
-    placeholder: "workspaces: no `src/` directory and no .repos file found; a placeholder workspace was written"
+    placeholder: "workspaces: no workspace was detected; a placeholder workspace was written"
   underlays:
     from_ament: "workspaces.*.underlays: overlay order from $AMENT_PREFIX_PATH: %{order}"
     unknown_order: "workspaces.*.underlays: several workspaces but no overlay order in $AMENT_PREFIX_PATH; declare which sits on which"
@@ -965,7 +965,7 @@ draft:
   platforms_hint: "add \"linux-aarch64\" for ARM targets"
   ubuntu_hint: "defaults to the distro's release"
   ros_base_hint: "or ros-<distro>-desktop"
-  sources_hint: "no .repos file matched; omit for purely local sources"
+  sources_hint: "set the .repos path for imported sources; omit for purely local sources"
   underlays_hint: "overlay order not detected"
   mixins_hint: "colcon mixins are not recoverable from an environment (decision #8)"
   apt_hint: "extra apt packages chosen by project developers (e.g. debugging tools or add-ons)"

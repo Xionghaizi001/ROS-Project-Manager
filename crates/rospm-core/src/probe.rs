@@ -421,6 +421,18 @@ fn xdg_dir(var: &str, default: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(default))
 }
 
+/// Only an explicit TOML boolean in the user's config enables VCS detection.
+pub fn vcs_detection_enabled() -> bool {
+    let config = xdg_dir("XDG_CONFIG_HOME", ".config");
+    config.is_absolute()
+        && fs::read_to_string(config.join("rospm/config.toml"))
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .is_some_and(|table| {
+                table.get("vcs_detection").and_then(toml::Value::as_bool) == Some(true)
+            })
+}
+
 /// ROS distros installed under `/opt/ros` (directories with a `setup.bash`).
 pub fn installed_ros_distros(opt_ros: &Path) -> Vec<String> {
     let mut out: Vec<String> = fs::read_dir(opt_ros)
@@ -552,6 +564,7 @@ pub struct Host {
     /// System and process locale (ROS requires UTF-8; `apply` fixes the
     /// system default when it is not).
     pub locale: LocaleState,
+    pub vcs_detection: bool,
     pub tools: BTreeMap<String, Option<PathBuf>>,
     pub packages: PackageDb,
     /// Unix time `/var/lib/dpkg/status` last changed, i.e. the last package
@@ -564,8 +577,19 @@ pub struct Host {
 
 impl Host {
     pub fn probe() -> Host {
+        Self::probe_with_vcs(false)
+    }
+
+    /// Explicit source locking uses vcstool when available.
+    pub fn probe_for_lock() -> Host {
+        Self::probe_with_vcs(true)
+    }
+
+    fn probe_with_vcs(locking: bool) -> Host {
+        let vcs_detection = vcs_detection_enabled();
         let tools: BTreeMap<String, Option<PathBuf>> = TOOLS
             .iter()
+            .filter(|(tool, _)| *tool != "vcs" || vcs_detection || locking)
             .map(|(t, _)| (t.to_string(), which::which(t).ok()))
             .collect();
         let packages = match tools.get("dpkg-query").cloned().flatten() {
@@ -583,6 +607,7 @@ impl Host {
             ros_home,
             apt_sources: AptSources::probe(),
             locale: LocaleState::probe(),
+            vcs_detection,
             tools,
             packages,
             dpkg_changed_at: fs::metadata("/var/lib/dpkg/status")
@@ -608,6 +633,7 @@ impl Host {
             rosdep: RosdepState::default(),
             apt_sources: AptSources::default(),
             locale: LocaleState::default(),
+            vcs_detection: false,
             tools: TOOLS.iter().map(|(t, _)| (t.to_string(), None)).collect(),
             packages: PackageDb::Unavailable,
             dpkg_changed_at: None,
@@ -633,6 +659,13 @@ impl Host {
 
     pub fn has_tool(&self, name: &str) -> bool {
         self.tool(name).is_some()
+    }
+
+    pub fn native_core_tools(&self) -> impl Iterator<Item = &'static str> + '_ {
+        NATIVE_CORE_TOOLS
+            .iter()
+            .copied()
+            .filter(|&tool| tool != "vcs" || self.vcs_detection)
     }
 
     pub fn ros_setup_file(&self, distro: &str) -> PathBuf {

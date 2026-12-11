@@ -86,11 +86,12 @@ fn find_repos_files(root: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether manifest drafting can infer a workspace without a placeholder.
-pub fn has_workspace_inputs(root: &Path) -> bool {
+pub fn has_workspace_inputs(root: &Path, vcs_detection: bool) -> bool {
     !find_workspace_dirs(root).is_empty()
-        || find_repos_files(root)
-            .iter()
-            .any(|file| ReposFile::load(file).is_ok_and(|repos| !repos.repositories.is_empty()))
+        || (vcs_detection
+            && find_repos_files(root).iter().any(|file| {
+                ReposFile::load(file).is_ok_and(|repos| !repos.repositories.is_empty())
+            }))
 }
 
 pub(super) fn workspace_name(rel: &Path, sources: Option<&Path>) -> String {
@@ -152,7 +153,12 @@ pub(super) fn detect_workspaces(d: &mut Draft, root: &Path, facts: &HostFacts) {
 
     // Match every .repos file to the workspace whose src/ holds its checkouts.
     let mut unmatched_repos: Vec<(PathBuf, ReposFile)> = Vec::new();
-    for file in find_repos_files(root) {
+    let repos_files = if facts.vcs_detection {
+        find_repos_files(root)
+    } else {
+        Vec::new()
+    };
+    for file in repos_files {
         let rel = file
             .strip_prefix(root)
             .map(Path::to_path_buf)
@@ -389,7 +395,7 @@ pub(super) fn detect_workspaces(d: &mut Draft, root: &Path, facts: &HostFacts) {
         d.workspaces.push(DraftWorkspace {
             name: "main".into(),
             path: PathBuf::from("ws"),
-            sources: Some(PathBuf::from("main.repos")),
+            sources: facts.vcs_detection.then(|| PathBuf::from("main.repos")),
             underlays: Vec::new(),
             colcon_defaults: None,
             packages: 0,

@@ -18,7 +18,7 @@ use rospm_core::{
     package_xml::{find_package_files, IGNORE_MARKERS},
     plan::Plan,
     platform::Platform,
-    probe::{Host, Status},
+    probe::{vcs_detection_enabled, Host, Status},
     provider::{self, Context as ProviderContext},
     worker::WorkspaceLock,
     Error,
@@ -308,7 +308,7 @@ impl Dashboard {
         if !projects
             .iter()
             .any(|project| project.manifest == root_manifest)
-            && introspect::has_workspace_inputs(root)
+            && introspect::has_workspace_inputs(root, vcs_detection_enabled())
         {
             projects.push(ScannedProject::new(root_manifest.clone(), &environments));
         }
@@ -433,7 +433,11 @@ impl Dashboard {
             match load_lock(root) {
                 Err(error) => verify.push(format!("! {error}")),
                 Ok(None) => verify.push("! no lock file found".to_string()),
-                Ok(Some(lock)) => {
+                Ok(Some(mut lock)) => {
+                    // Dashboard refresh runs before the user requests verification.
+                    if !host.vcs_detection {
+                        lock.sources.clear();
+                    }
                     let vctx = ProviderContext {
                         lock: Some(&lock),
                         ..ctx

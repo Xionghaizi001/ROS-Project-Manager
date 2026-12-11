@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The binary with the language pinned to English, whatever the developer's
@@ -39,6 +39,14 @@ pub fn fixture(name: &str) -> PathBuf {
     )
     .unwrap();
     dir
+}
+
+pub fn enable_vcs_detection(dir: &Path) -> PathBuf {
+    let config_home = dir.join(".config");
+    let config_dir = config_home.join("rospm");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::write(config_dir.join("config.toml"), "vcs_detection = true\n").unwrap();
+    config_home
 }
 
 pub fn json(out: &std::process::Output) -> serde_json::Value {

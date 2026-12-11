@@ -19,7 +19,7 @@ use super::{host_platform, Global};
 /// Idempotent: the file is rewritten only when its content changes.
 pub fn lock(global: &Global, platform: Option<Platform>) -> Result<()> {
     let (loaded, _leases) = super::load_mutating(global, false)?;
-    let host = Host::probe();
+    let host = Host::probe_for_lock();
     let platform = match platform {
         Some(p) => p,
         None => host_platform()?,

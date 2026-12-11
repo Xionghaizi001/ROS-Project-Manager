@@ -25,7 +25,8 @@ fn git(dir: &Path, args: &[&str]) {
 
 fn lock_cmd(dir: &Path) -> Command {
     let mut c = rospm();
-    c.current_dir(dir).env("ROSPM_NO_NETWORK", "1");
+    c.current_dir(dir)
+        .env("XDG_CONFIG_HOME", dir.join("disabled-config"));
     c
 }
 
@@ -34,6 +35,7 @@ fn lock_refuses_unimported_repos_then_writes_and_is_idempotent() {
     let dir = fixture("lock");
     // The fixture's main.repos names ros2/demos, which is not imported.
     assert!(lock_cmd(&dir)
+        .env("XDG_CONFIG_HOME", enable_vcs_detection(&dir))
         .args(["init", "--from-env"])
         .output()
         .unwrap()
@@ -51,7 +53,7 @@ fn lock_refuses_unimported_repos_then_writes_and_is_idempotent() {
     assert!(!dir.join("rospm.lock").exists());
     let out = rospm_zh()
         .current_dir(&dir)
-        .env("ROSPM_NO_NETWORK", "1")
+        .env("XDG_CONFIG_HOME", dir.join("disabled-config"))
         .arg("lock")
         .output()
         .unwrap();
