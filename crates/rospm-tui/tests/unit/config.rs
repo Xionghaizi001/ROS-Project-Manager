@@ -56,6 +56,8 @@ fn config_use_readable_labels_and_group_colcon_by_workspace() {
             ("Workspace path", "tools"),
             ("colcon mixins", "release"),
             ("Editor integration", ""),
+            ("Conda environment", ""),
+            ("Environment name", ""),
             ("Environment variables", ""),
             ("New", ""),
         ]

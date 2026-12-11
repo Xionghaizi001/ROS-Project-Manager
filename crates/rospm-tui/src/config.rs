@@ -1,11 +1,12 @@
 //! Display and edit project configuration.
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, path::Path, rc::Rc};
 
 use anyhow::{Context, Result};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rospm_core::{
-    manifest::{Manifest, ProviderKind, RosFlavor, MANIFEST_FILE},
+    manifest::{CondaBuild, Manifest, ProviderKind, RosFlavor, MANIFEST_FILE},
     platform::RosDistro,
+    Error,
 };
 use toml_edit::{DocumentMut, ImDocument, Item, Key, Table, Value};
 
@@ -13,7 +14,7 @@ use crate::{config_labels, pages::Entry, Text};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    Name,
+    Text,
     /// A string array edited as comma-separated text.
     List,
     Distro,
@@ -38,7 +39,12 @@ const DISTRO: Field = Field {
 };
 pub(super) const NAME: Field = Field {
     path: &["project", "name"],
-    kind: Kind::Name,
+    kind: Kind::Text,
+};
+const CONDA: &[&str] = &["build", "conda"];
+const CONDA_NAME: Field = Field {
+    path: &["build", "conda", "name"],
+    kind: Kind::Text,
 };
 const BASE: Field = Field {
     path: &["environment", "native", "ros_base"],
@@ -84,7 +90,35 @@ const EDITABLE: &[Field] = &[
         path: &["export", "sign"],
         kind: Kind::Flag,
     },
+    CONDA_NAME,
 ];
+
+/// Keep a manifest with an empty Conda name open for repair in Config.
+pub(super) fn parse_manifest(source: &str, path: &Path) -> rospm_core::Result<Manifest> {
+    let error = match Manifest::parse(source, path) {
+        Err(error @ Error::Validation(_)) => error,
+        result => return result,
+    };
+    let Ok(mut document) = source.parse::<DocumentMut>() else {
+        return Err(error);
+    };
+    let conda = item_at(document.as_item(), CONDA).and_then(Item::as_table_like);
+    let empty = conda.is_some_and(|table| {
+        table.is_empty()
+            || (table.len() == 1
+                && table
+                    .get("name")
+                    .and_then(Item::as_str)
+                    .is_some_and(|name| name.trim().is_empty()))
+    });
+    if !empty || update(&mut document, CONDA, None).is_err() {
+        return Err(error);
+    }
+    Manifest::parse(&document.to_string(), path)
+        .ok()
+        .filter(|manifest| manifest.environment.provider == ProviderKind::Native)
+        .ok_or(error)
+}
 
 #[derive(Default)]
 pub(super) struct Config {
@@ -134,6 +168,27 @@ impl Config {
                         false,
                     );
                 }
+                if native
+                    && manifest.build.conda.is_none()
+                    && item_at(document.as_item(), CONDA_NAME.path).is_none()
+                {
+                    let conda_span = item_at(document.as_item(), CONDA).and_then(Item::span);
+                    let position = conda_span
+                        .clone()
+                        .or_else(|| item_at(document.as_item(), &CONDA[..1]).and_then(Item::span))
+                        .map_or(source.len(), |span| span.end);
+                    if conda_span.is_none() {
+                        view.heading(position, CONDA);
+                    }
+                    view.push(
+                        position,
+                        CONDA_NAME.path,
+                        config_labels::field(text, CONDA_NAME.path),
+                        String::new(),
+                        Some(CONDA_NAME),
+                        false,
+                    );
+                }
                 let position = view.env_end.unwrap_or_else(|| {
                     view.heading(source.len(), &["env"]);
                     source.len()
@@ -167,7 +222,7 @@ impl Config {
             .context("missing ROS distribution")?
             .parse::<RosDistro>()?;
         let choices: Vec<(String, Option<Value>)> = match field.kind {
-            Kind::Name | Kind::List | Kind::EnvValue(_) | Kind::EnvNew => {
+            Kind::Text | Kind::List | Kind::EnvValue(_) | Kind::EnvNew => {
                 unreachable!("text fields use a text editor")
             }
             Kind::Distro => RosDistro::ALL
@@ -232,7 +287,7 @@ impl Config {
                 title = format!("{title} / {}", text.config.get("env_new"));
                 String::new()
             }
-            Kind::Name => current
+            Kind::Text => current
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
@@ -320,7 +375,7 @@ impl<'doc> ManifestView<'_, 'doc> {
         if row.selectable {
             let text = matches!(
                 field.map(|field| field.kind),
-                Some(Kind::Name | Kind::List | Kind::EnvValue(_) | Kind::EnvNew)
+                Some(Kind::Text | Kind::List | Kind::EnvValue(_) | Kind::EnvNew)
             );
             row.cells[1] = if text { "✎" } else { "▾" }.into();
         }
@@ -394,6 +449,9 @@ impl<'doc> ManifestView<'_, 'doc> {
                 }
                 _ => None,
             });
+        if field == Some(CONDA_NAME) && parent.len() < CONDA.len() {
+            self.heading(span.start, CONDA);
+        }
         let display = match (field.map(|field| field.kind), value.as_str()) {
             (Some(Kind::Base), Some(package)) => base_label(package, self.text),
             (Some(Kind::Compression), Some(value)) => {
@@ -680,6 +738,17 @@ impl Change {
     }
 
     pub fn edit(self) -> Result<String> {
+        if self.field == CONDA_NAME {
+            CondaBuild {
+                name: self
+                    .value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                ..Default::default()
+            }
+            .validate()?;
+        }
         if self.field == NAME {
             let document = ImDocument::parse(self.source.as_ref())?;
             let current = item_at(document.as_item(), NAME.path).context("missing project name")?;

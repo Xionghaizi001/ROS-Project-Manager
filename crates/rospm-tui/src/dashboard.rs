@@ -108,7 +108,7 @@ pub(crate) fn read_manifest(path: &Path) -> rospm_core::Result<(Manifest, String
         return Err(Error::io(path, io::Error::other("expected a regular file")));
     }
     let contents = fs::read_to_string(path).map_err(|error| Error::io(path, error))?;
-    let manifest = Manifest::parse(&contents, path)?;
+    let manifest = crate::config::parse_manifest(&contents, path)?;
     Ok((manifest, contents))
 }
 
@@ -213,7 +213,7 @@ pub(crate) fn edit_manifest(
         return Err(Error::io(path, io::Error::other("expected a regular file")).into());
     }
     let contents = fs::read_to_string(&target).map_err(|error| Error::io(&target, error))?;
-    let manifest = Manifest::parse(&contents, path)?;
+    let manifest = crate::config::parse_manifest(&contents, path)?;
     let Some(updated) = edit(&manifest, &contents)? else {
         return Ok((manifest, contents));
     };
