@@ -707,7 +707,7 @@ fn env_script(ctx: &Context, shell: Shell, ros_only: bool) -> Result<String> {
     );
     // Conda first, as in build: ROS and the overlays are sourced into it.
     if let Some(path) = &venv {
-        out.push_str(&crate::venv::activation(path)?);
+        out.push_str(&crate::venv::activation_for_shell(path, shell)?);
     } else if let Some(conda) = m.build.conda.as_ref().filter(|_| !ros_only) {
         let step = crate::conda::CondaStep::new(
             conda,
@@ -721,16 +721,29 @@ fn env_script(ctx: &Context, shell: Shell, ros_only: bool) -> Result<String> {
     }
     for line in source_lines(ctx, &order, shell, false) {
         out.push_str(&line);
-        if venv.is_some() {
+        if venv.is_some() && shell != Shell::Fish {
             out.push_str(" || { return 1 2>/dev/null || exit 1; }");
         }
         out.push('\n');
     }
     if let Some(path) = &venv {
-        out.push_str(&crate::venv::check(path));
+        if shell == Shell::Fish {
+            out.push_str(&format!(
+                "{} -s -c {} {}; or return 1\n",
+                shell_quote_for(shell, &path.join("bin/python").to_string_lossy()),
+                shell_quote_for(shell, include_str!("../../venv_check.py")),
+                shell_quote_for(shell, &path.to_string_lossy())
+            ));
+        } else {
+            out.push_str(&crate::venv::check(path));
+        }
     }
     for (k, v) in &m.env {
-        out.push_str(&format!("export {k}={}\n", shell_quote(v)));
+        if shell == Shell::Fish {
+            out.push_str(&format!("set -gx {k} {}\n", shell_quote_for(shell, v)));
+        } else {
+            out.push_str(&format!("export {k}={}\n", shell_quote(v)));
+        }
     }
     Ok(out)
 }

@@ -94,11 +94,18 @@ impl CondaStep {
     /// Lines activating the environment in `rospm env` / `shell`, with
     /// Conda's own shell hook: no `conda init` or startup file needed.
     pub fn activation(&self, shell: Shell) -> String {
-        format!(
-            "eval \"$({} shell.{shell} hook)\"\nconda activate {}\n",
-            shell_quote(&self.program),
-            self.selection.target()
-        )
+        match shell {
+            Shell::Fish => format!(
+                "env CONDA_AUTO_ACTIVATE_BASE=false {} shell.fish hook | source\nconda activate {}\n",
+                shell_quote(&self.program),
+                fish_quote(&self.selection.raw_target())
+            ),
+            Shell::Bash | Shell::Zsh => format!(
+                "eval \"$({} shell.{shell} hook)\"\nconda activate {}\n",
+                shell_quote(&self.program),
+                self.selection.target()
+            ),
+        }
     }
 
     /// Run after building, inside the environment.
@@ -510,5 +517,17 @@ impl CondaStep {
                 selection = self.selection.label()
             ))),
         }
+    }
+}
+
+fn fish_quote(value: &str) -> String {
+    let safe = !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:=+@%,".contains(&b));
+    if safe {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', r#"\'"#))
     }
 }

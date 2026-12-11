@@ -53,7 +53,34 @@ use crate::snapshot::Fetch;
 pub struct Native;
 
 fn ros_setup_file(manifest: &Manifest, shell: Shell) -> String {
-    format!("/opt/ros/{}/setup.{}", manifest.project.ros_distro, shell)
+    let setup_shell = if shell == Shell::Fish {
+        Shell::Bash
+    } else {
+        shell
+    };
+    format!(
+        "/opt/ros/{}/setup.{}",
+        manifest.project.ros_distro, setup_shell
+    )
+}
+
+fn fish_quote(value: &str) -> String {
+    let safe = !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:=+@%,".contains(&b));
+    if safe {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', r#"\'"#))
+    }
+}
+
+fn shell_quote_for(shell: Shell, value: &str) -> String {
+    match shell {
+        Shell::Fish => fish_quote(value),
+        Shell::Bash | Shell::Zsh => shell_quote(value),
+    }
 }
 
 /// colcon's `--build-base` / `--install-base` (`key` without dashes) for a
@@ -123,6 +150,9 @@ pub fn existing_base(bases: Vec<PathBuf>) -> Option<PathBuf> {
 /// earlier in the same plan is found. A workspace built in neither is
 /// skipped, or stops the command when `required` (underlays of a build).
 fn source_lines(ctx: &Context, workspaces: &[String], shell: Shell, required: bool) -> Vec<String> {
+    if shell == Shell::Fish {
+        return fish_source_lines(ctx, workspaces, required);
+    }
     let mut lines = vec![format!(
         "source {}",
         shell_quote(&ros_setup_file(ctx.manifest, shell))
@@ -152,6 +182,49 @@ fn source_lines(ctx: &Context, workspaces: &[String], shell: Shell, required: bo
         lines.push(line);
     }
     lines
+}
+
+/// ROS publishes POSIX setup files, so Fish loads them in Bash and imports the
+/// ROS-related variables that setup scripts modify.
+fn fish_source_lines(ctx: &Context, workspaces: &[String], required: bool) -> Vec<String> {
+    let mut bash = format!(
+        "set -e; source {}",
+        shell_quote(&ros_setup_file(ctx.manifest, Shell::Bash))
+    );
+    for name in workspaces {
+        let ws = &ctx.manifest.workspaces[name];
+        let bases = colcon_bases(ctx.root, ws, "install-base", "install");
+        let mut branches = String::new();
+        for (i, base) in bases.iter().enumerate() {
+            let q = shell_quote(&base.join("setup.bash").to_string_lossy());
+            if i == 0 {
+                branches.push_str(&format!("; if [ -f {q} ]; then source {q}"));
+            } else {
+                branches.push_str(&format!("; elif [ -f {q} ]; then source {q}"));
+            }
+        }
+        if required {
+            let searched: Vec<String> = bases.iter().map(|b| b.display().to_string()).collect();
+            let error = msg!(
+                "native.build.underlay_missing",
+                name = name,
+                paths = searched.join(", ")
+            );
+            branches.push_str(&format!(
+                "; else echo {} >&2; exit 1",
+                shell_quote(&error.to_string())
+            ));
+        }
+        if !bases.is_empty() {
+            branches.push_str("; fi");
+            bash.push_str(&branches);
+        }
+    }
+    bash.push_str("; env -0");
+    let script = fish_quote(&bash);
+    vec![format!(
+        "set -l _rospm_env (bash -c {script} | string split0)\nif test $status -ne 0\n    return 1\nend\nfor _rospm_entry in $_rospm_env\n    set -l _rospm_pair (string split -m1 = -- $_rospm_entry)\n    if string match -qr '^(AMENT_|CMAKE_PREFIX_PATH|COLCON_PREFIX_PATH|LD_LIBRARY_PATH|PATH|PKG_CONFIG_PATH|PYTHONPATH|ROS_|RMW_|RCUTILS_|FASTRTPS_|IGN_|GZ_)' -- $_rospm_pair[1]\n        if string match -q '*PATH' -- $_rospm_pair[1]\n            set --path -gx $_rospm_pair[1] (string split : -- $_rospm_pair[2])\n        else\n            set -gx $_rospm_pair[1] $_rospm_pair[2]\n        end\n    end\nend\nset -e _rospm_env _rospm_entry _rospm_pair"
+    )]
 }
 
 /// The selected Conda interpreter for every CMake Python lookup.

@@ -165,8 +165,8 @@ cli:
     prompt: "Enter a target number or name (Tab completes names):"
     failed: "run command failed with status %{status}"
   env:
-    about: "Print a script that enters the project environment (`source <(rospm env)`)"
-    shell: "Shell syntax to emit: bash (default) | zsh"
+    about: "Print a script that enters the project environment (`source <(rospm env)` in Bash or `source (rospm env --shell fish | psub)` in Fish)"
+    shell: "Shell syntax to emit: bash (default) | zsh | fish"
   shell:
     about: "Start a subshell with the project environment loaded"
     tui_help: "Press Ctrl+] to return to the TUI while keeping the shell and its jobs running, even during a foreground command. At the prompt, rospm background also detaches; rospm exit ends the session."
@@ -363,7 +363,7 @@ cli:
       rospm deps check              Check dependencies declared in package.xml
       rospm deps install --dry-run  Preview dependency installation. Drop --dry-run to install.
       rospm doctor                  Check host tools, package sources, and network
-      rospm env                     Print the project environment; load it in Bash with source <(rospm env)
+      rospm env                     Print the project environment; load it with the shell-specific source form
       rospm help                    List subcommands and global options; also available as rospm --help
       rospm help build              Show options for a subcommand; also available as rospm build --help
       rospm init --distro jazzy --base ros-base

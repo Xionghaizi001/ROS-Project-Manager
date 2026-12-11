@@ -39,12 +39,12 @@ pub struct Context<'a> {
     pub mirror: Mirror,
 }
 
-/// Login shells we can emit `source` lines for. ROS ships `setup.bash`,
-/// `setup.zsh` and `setup.sh`; fish is not officially supported upstream.
+/// Login shells we can emit environment scripts for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shell {
     Bash,
     Zsh,
+    Fish,
 }
 
 impl Shell {
@@ -52,6 +52,7 @@ impl Shell {
         match self {
             Shell::Bash => "bash",
             Shell::Zsh => "zsh",
+            Shell::Fish => "fish",
         }
     }
 }
@@ -63,7 +64,7 @@ impl fmt::Display for Shell {
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
-#[error("unsupported shell `{0}` (expected bash or zsh)")]
+#[error("unsupported shell `{0}` (expected bash, zsh or fish)")]
 pub struct ParseShellError(pub String);
 
 impl FromStr for Shell {
@@ -73,6 +74,7 @@ impl FromStr for Shell {
         match s {
             "bash" => Ok(Shell::Bash),
             "zsh" => Ok(Shell::Zsh),
+            "fish" => Ok(Shell::Fish),
             other => Err(ParseShellError(other.to_string())),
         }
     }

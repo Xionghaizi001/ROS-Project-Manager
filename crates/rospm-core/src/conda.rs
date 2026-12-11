@@ -265,6 +265,13 @@ impl Selection {
         }
     }
 
+    fn raw_target(&self) -> String {
+        match self {
+            Self::Name(name) => name.clone(),
+            Self::Prefix(prefix) => prefix.to_string_lossy().into_owned(),
+        }
+    }
+
     fn label(&self) -> String {
         match self {
             Self::Name(name) => format!("-n {}", shell_quote(name)),

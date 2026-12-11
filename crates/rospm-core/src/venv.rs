@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::plan::shell_quote;
-use crate::provider::Context;
+use crate::provider::{Context, Shell};
 use crate::{msg, Error, Result};
 
 pub fn input_path(path: &Path, cwd: &Path) -> Result<PathBuf> {
@@ -72,7 +72,20 @@ fn validate_context(ctx: &Context) -> Result<()> {
 
 /// Start from system search paths, then source ROS/overlays, then validate.
 pub(crate) fn activation(path: &Path) -> Result<String> {
+    activation_for_shell(path, Shell::Bash)
+}
+
+pub(crate) fn activation_for_shell(path: &Path, shell: Shell) -> Result<String> {
     let target = path.canonicalize().map_err(|e| Error::io(path, e))?;
+    if shell == Shell::Fish {
+        return Ok(format!(
+            "# venv: {} -> {}\nset -e PYTHONINSPECT PYTHONSTARTUP PYTHONEXECUTABLE PYTHONPLATLIBDIR PYTHONHOME PYTHONPATH PYTHONUSERBASE VIRTUAL_ENV VIRTUAL_ENV_PROMPT _CE_CONDA _CE_M LD_LIBRARY_PATH CMAKE_PREFIX_PATH AMENT_PREFIX_PATH COLCON_PREFIX_PATH\nset -gx VIRTUAL_ENV {}\nset -gx PYTHONNOUSERSITE 1\nset --path -gx PATH {} /usr/bin /bin /usr/sbin /sbin\n",
+            path.display(),
+            target.display(),
+            fish_quote(&target.to_string_lossy()),
+            fish_quote(&target.join("bin").to_string_lossy()),
+        ));
+    }
     Ok(format!(
         r#"# venv: {} -> {}
 unset PYTHONINSPECT PYTHONSTARTUP PYTHONEXECUTABLE PYTHONPLATLIBDIR PYTHONHOME PYTHONPATH PYTHONUSERBASE VIRTUAL_ENV VIRTUAL_ENV_PROMPT _CE_CONDA _CE_M LD_LIBRARY_PATH CMAKE_PREFIX_PATH AMENT_PREFIX_PATH COLCON_PREFIX_PATH
@@ -90,6 +103,18 @@ export PATH={}
             target.join("bin").display()
         )),
     ))
+}
+
+fn fish_quote(value: &str) -> String {
+    let safe = !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:=+@%,".contains(&b));
+    if safe {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', r#"\'"#))
+    }
 }
 
 pub(crate) fn check(path: &Path) -> String {

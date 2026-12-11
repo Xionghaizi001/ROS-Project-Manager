@@ -77,6 +77,7 @@ rospm deps install --dry-run              # 预览依赖安装
 rospm build                              # 编译全部 workspace
 rospm build -- --packages-select my_pkg  # 本次透传 colcon 参数
 source <(rospm env)                       # 在当前 Bash 中加载环境
+source (rospm env --shell fish | psub)    # 在当前 Fish 中加载环境
 rospm apply --dry-run --mirror tuna      # official / tuna / ustc / aliyun
 rospm uninstall --dry-run                # 先审阅卸载范围
 ```
@@ -138,7 +139,7 @@ ROSPM_LANG=zh rospm build
 
 语言优先级为 `--lang` → `ROSPM_LANG` → `LANGUAGE` → `LC_ALL` → `LC_MESSAGES` → `LANG`。`LANGUAGE` 按列表选择首个支持的语言，其余 locale 的 `zh*` 选择中文，默认英文。
 
-命令名、参数名、清单键值、JSON 键名与枚举值、计划中的 shell 命令及外部工具输出不翻译。JSON 自由文本可能随语言变化，需要固定英文时使用 `ROSPM_LANG=en`。当前 `env --shell fish` 尚未完成。
+命令名、参数名、清单键值、JSON 键名与枚举值、计划中的 shell 命令及外部工具输出不翻译。JSON 自由文本可能随语言变化，需要固定英文时使用 `ROSPM_LANG=en`。
 
 ## Tab 命令补全
 

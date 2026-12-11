@@ -951,6 +951,18 @@ fn env_script_lists_workspaces_in_order_and_exports_env() {
 }
 
 #[test]
+fn fish_env_script_bridges_ros_setup_and_exports_project_values() {
+    let m = Manifest::parse(FULL, Path::new("t")).unwrap();
+    let script = provider::for_manifest(&m)
+        .env_script(&ctx(&m, &bare_host()), Shell::Fish)
+        .unwrap();
+    assert!(script.contains("bash -c 'set -e; source /opt/ros/jazzy/setup.bash"));
+    assert!(script.contains("string split0"));
+    assert!(script.contains("set -gx ROS_DOMAIN_ID 42"));
+    assert!(!script.contains("setup.fish"));
+}
+
+#[test]
 fn env_script_activates_conda_before_sourcing_ros() {
     for (selector, target) in [
         ("name = 'robot-dev'", "conda activate robot-dev\n"),
@@ -970,6 +982,16 @@ fn env_script_activates_conda_before_sourcing_ros() {
         let ros = script.find("/opt/ros/jazzy/setup.zsh").unwrap();
         assert!(hook < activate && activate < ros, "{script}");
     }
+    let m = Manifest::parse(
+        &format!("{FULL}\n[build.conda]\nprefix = 'my env'\n"),
+        Path::new("t"),
+    )
+    .unwrap();
+    let script = provider::for_manifest(&m)
+        .env_script(&ctx(&m, &bare_host()), Shell::Fish)
+        .unwrap();
+    assert!(script.contains("shell.fish hook | source\n"));
+    assert!(script.contains("conda activate '/proj/my env'\n"));
 }
 
 #[test]

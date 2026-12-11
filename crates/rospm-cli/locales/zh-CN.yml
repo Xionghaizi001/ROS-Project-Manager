@@ -160,8 +160,8 @@ cli:
     prompt: "请输入目标编号或名称（Tab 补全名称）："
     failed: "运行命令失败，状态 %{status}"
   env:
-    about: "输出进入项目环境的脚本（`source <(rospm env)`）"
-    shell: "输出的 shell 语法：bash（默认）| zsh"
+    about: "输出进入项目环境的脚本（Bash 使用 `source <(rospm env)`，Fish 使用 `source (rospm env --shell fish | psub)`）"
+    shell: "输出的 shell 语法：bash（默认）| zsh | fish"
   shell:
     about: "启动已加载项目环境的子 shell"
     tui_help: "按 Ctrl+] 收起会话并返回 TUI，前台命令运行时也可使用，shell 与任务继续运行。提示符下也可输入 rospm background 收起会话；rospm exit 结束会话。"
@@ -358,7 +358,7 @@ cli:
       rospm deps check              检查 package.xml 声明的依赖
       rospm deps install --dry-run  预览依赖安装，去掉 --dry-run 后执行
       rospm doctor                  检查本机工具、软件源和网络
-      rospm env                     输出项目环境；用 source <(rospm env) 在当前 Bash 中加载
+      rospm env                     输出项目环境；Bash 用 source <(rospm env)，Fish 用 source (rospm env --shell fish | psub)
       rospm help                    列出子命令和全局选项，也可使用 rospm --help
       rospm help build              查看指定子命令的参数，也可使用 rospm build --help
       rospm init --distro jazzy --base ros-base
