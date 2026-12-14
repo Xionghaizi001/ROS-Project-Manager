@@ -236,8 +236,8 @@ enum Cmd {
 
     #[command(about = tr("cli.editor.about"))]
     Editor {
-        #[arg(help = tr("cli.editor.kind"))]
-        kind: Option<String>,
+        #[arg(value_enum, hide_possible_values = true, help = tr("cli.editor.kind"))]
+        kind: Option<commands::EditorKind>,
     },
 
     #[command(about = tr("cli.doctor.about"))]
@@ -787,7 +787,7 @@ fn execute_cli(
         },
         Cmd::Export { .. } => commands::not_implemented("export", "P6"),
         Cmd::Import { .. } => commands::not_implemented("import", "P6"),
-        Cmd::Editor { .. } => commands::not_implemented("editor", "P7"),
+        Cmd::Editor { kind } => commands::editor(&global, kind),
         Cmd::Doctor { no_network, venv } => commands::doctor(&global, no_network, venv),
         Cmd::Help { command } => print_help(&command),
     };

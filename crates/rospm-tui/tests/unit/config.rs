@@ -56,12 +56,38 @@ fn config_use_readable_labels_and_group_colcon_by_workspace() {
             ("Workspace path", "tools"),
             ("colcon mixins", "release"),
             ("Editor integration", ""),
+            ("VS Code", "Disabled"),
+            ("CLion", "Disabled"),
+            (
+                "Generate IDE configuration",
+                "Enable VS Code or CLion to generate source indexing configuration."
+            ),
             ("Conda environment", ""),
             ("Environment name", ""),
             ("Environment variables", ""),
             ("New", ""),
         ]
     );
+}
+
+#[test]
+fn editor_flags_can_be_enabled_in_manifests_without_an_editor_table() {
+    let contents = INLINE.replace("[editor]\n\n", "");
+    let config = config(&contents);
+    let text = Text::default();
+    for (label, expected) in [("VS Code", VSCODE), ("CLion", CLION)] {
+        assert!(config.rows.iter().any(|(row, field)| {
+            row.cells[0] == label && row.selectable && *field == Some(expected)
+        }));
+        let menu = config.menu(expected, &text).unwrap();
+        assert_eq!(menu.active, Some(1));
+        let saved = menu.change(0).unwrap().edit().unwrap();
+        assert!(saved.contains(&format!("[editor]\n{} = true", expected.path[1])));
+    }
+    assert!(config
+        .rows
+        .iter()
+        .any(|(row, field)| { row.selectable && *field == Some(GENERATE_EDITOR) }));
 }
 
 #[test]

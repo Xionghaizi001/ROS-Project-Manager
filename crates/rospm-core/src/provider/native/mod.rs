@@ -287,6 +287,50 @@ fn default_cmake_args(file: &Path) -> Vec<String> {
     defaults_value(file, "cmake-args").unwrap_or_default()
 }
 
+fn extend_cmake_args(
+    args: &mut Vec<String>,
+    root: &Path,
+    ws: &Workspace,
+    before: Vec<String>,
+    after: Vec<String>,
+) {
+    if before.is_empty() && after.is_empty() {
+        return;
+    }
+    // Colcon keeps the last group. Preserve defaults when there is no explicit group.
+    let group = args
+        .iter()
+        .rposition(|arg| arg == "--cmake-args" || arg.starts_with("--cmake-args="));
+    if let Some(i) = group {
+        if let Some((_, value)) = args[i].split_once('=') {
+            let value = value.to_owned();
+            args[i] = "--cmake-args".into();
+            args.insert(i + 1, value);
+        }
+        let end = args[i + 1..]
+            .iter()
+            .position(|arg| arg.starts_with("--"))
+            .map_or(args.len(), |offset| i + 1 + offset);
+        args.splice(end..end, after);
+        args.splice(i + 1..i + 1, before);
+    } else {
+        let defaults = ws
+            .colcon
+            .defaults
+            .as_ref()
+            .map(|file| root.join(file))
+            .or_else(colcon_defaults_file);
+        args.push("--cmake-args".into());
+        args.extend(before);
+        args.extend(
+            defaults
+                .map(|file| default_cmake_args(&file))
+                .unwrap_or_default(),
+        );
+        args.extend(after);
+    }
+}
+
 /// `rm -f` rospm's own snapshot keyring and Ubuntu snapshot list (only rospm
 /// writes these paths) when `ros2.list` is not rospm's: without this they
 /// outlive every uninstall, since only the `ros2.list` branch removed them.

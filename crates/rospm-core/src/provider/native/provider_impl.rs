@@ -499,6 +499,21 @@ impl Provider for Native {
             let mut args = ws.colcon.build_args.clone();
             // `--log-base` is an option of colcon itself: `colcon build --log-base` is rejected.
             let log_base = take_option(&mut args, "--log-base");
+            let mut before = Vec::new();
+            if m.editor.vscode || m.editor.clion {
+                before.push("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON".into());
+            }
+            if conda.is_some() {
+                before.extend(PYTHON_DEFINES.map(String::from));
+            }
+            let after = venv.as_ref().map_or_else(Vec::new, |path| {
+                ["Python3", "Python", "PYTHON"]
+                    .map(|name| {
+                        format!("-D{name}_EXECUTABLE={}", path.join("bin/python").display())
+                    })
+                    .into()
+            });
+            extend_cmake_args(&mut args, ctx.root, ws, before, after);
             let mut cmd = Command::new("colcon").interruptible();
             if let Some(base) = &log_base {
                 cmd = cmd.args(["--log-base", base]);
@@ -544,56 +559,8 @@ impl Provider for Native {
                         "from colcon_core.command import main; raise SystemExit(main())".into(),
                     ],
                 );
-                let defines: Vec<String> = ["Python3", "Python", "PYTHON"]
-                    .iter()
-                    .map(|name| {
-                        format!("-D{name}_EXECUTABLE={}", path.join("bin/python").display())
-                    })
-                    .collect();
-                if let Some(i) = cmd.args.iter().rposition(|a| a == "--cmake-args") {
-                    let end = cmd
-                        .args
-                        .iter()
-                        .enumerate()
-                        .skip(i + 1)
-                        .find(|(_, arg)| arg.starts_with("--"))
-                        .map_or(cmd.args.len(), |(j, _)| j);
-                    cmd.args.splice(end..end, defines);
-                } else {
-                    let defaults = ws
-                        .colcon
-                        .defaults
-                        .as_ref()
-                        .map(|f| ctx.root.join(f))
-                        .or_else(colcon_defaults_file);
-                    cmd.args.push("--cmake-args".into());
-                    cmd.args
-                        .extend(defaults.map(|f| default_cmake_args(&f)).unwrap_or_default());
-                    cmd.args.extend(defines);
-                }
             }
             if let Some(conda) = &conda {
-                // colcon keeps only the last `--cmake-args`, so join the
-                // user's (command line, else defaults file) instead of adding one.
-                // The last group is the one colcon keeps (command line after the manifest).
-                match cmd.args.iter().rposition(|a| a == "--cmake-args") {
-                    Some(i) => {
-                        cmd.args
-                            .splice(i + 1..i + 1, PYTHON_DEFINES.map(String::from));
-                    }
-                    None => {
-                        let defaults = ws
-                            .colcon
-                            .defaults
-                            .as_ref()
-                            .map(|f| ctx.root.join(f))
-                            .or_else(colcon_defaults_file);
-                        cmd.args.push("--cmake-args".into());
-                        cmd.args
-                            .extend(defaults.map(|f| default_cmake_args(&f)).unwrap_or_default());
-                        cmd.args.extend(PYTHON_DEFINES.map(String::from));
-                    }
-                }
                 // Activate Conda before sourcing ROS/underlays. Do not let a
                 // caller's shell startup files select another environment.
                 let cwd = cmd.cwd.take().expect("workspace directory is set");

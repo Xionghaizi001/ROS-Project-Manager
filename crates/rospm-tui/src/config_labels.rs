@@ -29,6 +29,11 @@ const LABELS: &[(&str, &str)] = &[
     ),
     ("env_exists", "Environment variable {name} already exists."),
     ("editor", "Editor integration"),
+    ("editor_generate", "Generate IDE configuration"),
+    (
+        "editor_help",
+        "Enable VS Code or CLion to generate source indexing configuration.",
+    ),
     ("export", "Export"),
     ("schema_version", "Manifest version"),
     ("name", "Name"),

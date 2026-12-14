@@ -39,7 +39,7 @@
 
 依赖与 target 中的所有 apt 包名（含替换两端）符合 `[a-z0-9][a-z0-9+.-]*`。覆盖按追加、替换、排除、去重执行，详见 spec §2.2。`native.ubuntu` 等字符串的运行平台适配检查发生在 provider 执行阶段，而不是 TOML 类型校验阶段。
 
-Pixi / Docker、editor / export 字段是已存在的格式预留，冻结它们的字段形状不代表这些功能可执行；支持状态仍以 README 与 phases 为准。
+`editor.vscode` 和 `editor.clion` 控制 `rospm editor` 的默认生成目标，并在 native 构建时启用 CMake 编译数据库导出。Pixi / Docker、`editor.devcontainer` 和 export 的支持状态见 README 与 phases。
 
 ## Lock 字段全集
 

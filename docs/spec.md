@@ -324,7 +324,7 @@ definition_sha256 = "sha256:…"             # 规范化环境定义的哈希
 | `deps check` / `deps install` | 允许更新用户缓存 / 修改系统 | `check`：解析全部 workspace 的 `package.xml`，把依赖键分为内部（项目内某个包提供）、外部（交给 rosdep）、跳过（`skip_keys`）；外部键经 `rosdep check` / `rosdep resolve` 映射到 apt 包并查 dpkg，输出期望 vs 实际表（未装 `MISSING`、rosdep 无法解析或未安装 rosdep 为 `unknown`），`package.xml` 解析失败为 `MISMATCH`；始终退出 0；`--json` 为 `{ ok, workspaces[], internal[], external[], skipped[], environment }`。`install`：与 `apply` 的 rosdep 步骤同一命令（未 `rosdep update` 时先 update，按叠加顺序逐 workspace `rosdep install`，`--skip-keys`，`ROSPM_MIRROR` 生效），但不做 `rosdep init`（提示先 `rospm apply`）、不测速 | install 必须 |
 | `export [--target <p>] [-o <path>]` | 产出产物 | 生成离线包 | 必须 |
 | `import <bundle>` | 修改系统 | 校验并解包，然后等价于 `apply --locked --offline` | 必须 |
-| `editor [vscode\|clion\|devcontainer]` | 写项目文件 / 幂等 | 生成编辑器配置 | — |
+| `editor [vscode\|clion]` | 写项目文件 / 幂等 | 显式指定编辑器，或按 `[editor]` 启用项生成；有 colcon 编译数据库时合并实际命令，否则按 C/C++ 源码生成基础索引；补齐缺失的 VS Code 配置文件；`devcontainer` 待 Docker 支持 | — |
 | `doctor [--no-network]` | 只读 | 自检工具依赖（vcs、colcon、rosdep、pixi、docker）是否可用；ROS apt 源 / `universe` / locale 状态；官方源与各镜像的测速表 | — |
 
 全局选项：`--manifest <path>`、`--verbose`、`--json`（机器可读输出，供 GUI 与 CI 使用）、`--lang zh|en`。

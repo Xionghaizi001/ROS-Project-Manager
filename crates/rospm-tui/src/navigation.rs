@@ -283,6 +283,10 @@ pub(super) fn activate(
         else {
             return;
         };
+        if field == crate::config::GENERATE_EDITOR {
+            *confirmation = Some(PendingConfirmation::GenerateEditor);
+            return;
+        }
         if let Some(editor) = config.edit_text(field, text) {
             *install_page = Some(InstallPage::EditText(editor));
             return;

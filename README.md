@@ -96,6 +96,15 @@ rospm uninstall --dry-run                # 先审阅卸载范围
 
 构建与 `apply --build` 的完整输出保存在 `.rospm/log/build.log`，每次执行覆盖。失败摘要用于辅助排查，不替代原始日志；`--json` 提供机器可读结果，构建计划和子进程输出转到 stderr。
 
+## IDE 配置
+
+在 `rospm.toml` 的 `[editor]` 中设置 `vscode = true` 或 `clion = true`，直接运行 `rospm editor`。也可用 `rospm editor vscode` 或 `rospm editor clion` 单独生成。已有 colcon 编译数据库时，rospm 合并各 workspace 的实际编译命令。首次编译前，rospm 按 workspace 下的 C/C++ 源码、ROS 和包的头文件目录生成基础索引，写入 `.rospm/editor/compile_commands.json`。CMake 项目专用宏、生成的头文件和自定义编译参数需对应的项目构建信息。构建后可再次运行 `rospm editor` 刷新。
+
+在 TUI 中，通过「配置 → 编辑器集成」启用所需编辑器，再点击「生成 IDE 配置」或选中后按 Enter，查看生成结果。
+
+- **VS Code** 打开清单所在目录并安装 Microsoft C/C++ 扩展。生成的 `.vscode` 配置提供 C/C++ 索引、`ROSPM` 终端配置和 `ROSPM: Debug C++ node`。启动调试时输入已安装 C++ 节点的绝对路径。终端和调试环境由 PATH 上的 `rospm` 加载，调试使用 `/usr/bin/gdb`。已有 `.vscode` 文件会保留，缺失的文件会补齐。
+- **CLion** 打开 `.rospm/editor/compile_commands.json` 并选择 **Open as Project**。可在项目树通过 **Change Project Root** 选择清单所在目录。更新数据库后用 **Tools → Compilation Database → Reload** 刷新索引。[CLion 文档](https://www.jetbrains.com/help/clion/compilation-database.html)
+
 ## 终端界面与任务恢复
 
 执行 `rospm tui`，用 Tab / 方向键或鼠标切换页面；`l` 查看日志，`p` 打开进程管理。环境任务由当前用户的独立 worker 执行。关闭 TUI 或退出日志跟随不等于取消；重开同一项目可查看原任务，显式继续确认、授权或请求取消。apt / dpkg 等受保护步骤在安全边界响应取消，已完成的更改不会回滚。

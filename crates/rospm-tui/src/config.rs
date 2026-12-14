@@ -20,6 +20,7 @@ enum Kind {
     Distro,
     Base,
     Flag,
+    GenerateEditor,
     Compression,
     /// The value of the `index`-th variable in `Config::env_keys`.
     EnvValue(usize),
@@ -54,6 +55,18 @@ const ENV_NEW: Field = Field {
     path: &["env"],
     kind: Kind::EnvNew,
 };
+const VSCODE: Field = Field {
+    path: &["editor", "vscode"],
+    kind: Kind::Flag,
+};
+const CLION: Field = Field {
+    path: &["editor", "clion"],
+    kind: Kind::Flag,
+};
+pub(super) const GENERATE_EDITOR: Field = Field {
+    path: &["editor"],
+    kind: Kind::GenerateEditor,
+};
 const EDITABLE: &[Field] = &[
     NAME,
     DISTRO,
@@ -70,14 +83,8 @@ const EDITABLE: &[Field] = &[
         path: &["dependencies", "rosdep", "enabled"],
         kind: Kind::Flag,
     },
-    Field {
-        path: &["editor", "vscode"],
-        kind: Kind::Flag,
-    },
-    Field {
-        path: &["editor", "clion"],
-        kind: Kind::Flag,
-    },
+    VSCODE,
+    CLION,
     Field {
         path: &["editor", "devcontainer"],
         kind: Kind::Flag,
@@ -140,6 +147,7 @@ impl Config {
                     text,
                     env_keys: Vec::new(),
                     env_end: None,
+                    editor_end: None,
                 };
                 view.table(document.as_table(), &[]);
                 if native
@@ -201,6 +209,30 @@ impl Config {
                     Some(ENV_NEW),
                     false,
                 );
+                let position = view.editor_end.unwrap_or_else(|| {
+                    view.heading(source.len(), GENERATE_EDITOR.path);
+                    source.len()
+                });
+                for field in [VSCODE, CLION] {
+                    if item_at(document.as_item(), field.path).is_none() {
+                        view.push(
+                            position,
+                            field.path,
+                            config_labels::field(text, field.path),
+                            flag_label(false, text).to_owned(),
+                            Some(field),
+                            false,
+                        );
+                    }
+                }
+                view.push(
+                    position,
+                    GENERATE_EDITOR.path,
+                    text.config.get("editor_generate").to_owned(),
+                    text.config.get("editor_help").to_owned(),
+                    Some(GENERATE_EDITOR),
+                    false,
+                );
                 env_keys = view.env_keys.iter().map(|key| key.to_string()).collect();
                 rows.extend(view.into_rows());
             }
@@ -225,6 +257,7 @@ impl Config {
             Kind::Text | Kind::List | Kind::EnvValue(_) | Kind::EnvNew => {
                 unreachable!("text fields use a text editor")
             }
+            Kind::GenerateEditor => unreachable!("generation is an action"),
             Kind::Distro => RosDistro::ALL
                 .into_iter()
                 .map(|distro| (distro.to_string(), Some(Value::from(distro.as_str()))))
@@ -253,6 +286,9 @@ impl Config {
             .iter()
             .position(|(_, choice)| match (current, choice) {
                 (None, None) => true,
+                (None, Some(choice)) if matches!(field, VSCODE | CLION) => {
+                    choice.as_bool() == Some(false)
+                }
                 (Some(value), Some(choice)) => {
                     value.as_str() == choice.as_str() && value.as_bool() == choice.as_bool()
                 }
@@ -330,6 +366,7 @@ struct ManifestView<'a, 'doc> {
     env_keys: Vec<&'doc str>,
     /// Position of the last `env` row, where the "new variable" row goes.
     env_end: Option<usize>,
+    editor_end: Option<usize>,
 }
 
 impl<'doc> ManifestView<'_, 'doc> {
@@ -377,7 +414,12 @@ impl<'doc> ManifestView<'_, 'doc> {
                 field.map(|field| field.kind),
                 Some(Kind::Text | Kind::List | Kind::EnvValue(_) | Kind::EnvNew)
             );
-            row.cells[1] = if text { "✎" } else { "▾" }.into();
+            row.cells[1] = match field.map(|field| field.kind) {
+                Some(Kind::GenerateEditor) => "↵",
+                _ if text => "✎",
+                _ => "▾",
+            }
+            .into();
         }
         let workspace = match path {
             ["workspaces", name, ..] => Some(*name),
@@ -385,6 +427,9 @@ impl<'doc> ManifestView<'_, 'doc> {
         };
         if path.first() == Some(&"env") {
             self.env_end = Some(self.env_end.map_or(position, |end| end.max(position)));
+        }
+        if path.first() == Some(&"editor") {
+            self.editor_end = Some(self.editor_end.map_or(position, |end| end.max(position)));
         }
         self.rows.push((position, workspace, row, field));
     }

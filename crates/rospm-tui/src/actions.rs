@@ -46,6 +46,7 @@ pub(super) enum PendingConfirmation {
         rebuild: bool,
     },
     SaveConfig(Box<crate::config::Change>),
+    GenerateEditor,
     InstallDebugTool {
         package: String,
     },
@@ -53,7 +54,11 @@ pub(super) enum PendingConfirmation {
 
 impl PendingConfirmation {
     pub(super) fn requires_confirmation(&self) -> bool {
-        !matches!(self, Self::SaveConfig(change) if !change.requires_apply() && !change.deletes())
+        match self {
+            Self::SaveConfig(change) => change.requires_apply() || change.deletes(),
+            Self::GenerateEditor => false,
+            _ => true,
+        }
     }
 
     pub(super) fn prompt(&self, text: &Text) -> String {
@@ -74,6 +79,7 @@ impl PendingConfirmation {
                 .get("apply")
                 .replace("{field}", &change.title)
                 .replace("{value}", &change.label),
+            Self::GenerateEditor => text.config.get("editor_generate").to_owned(),
             Self::Build { rebuild: true } => text.confirm_rebuild.clone(),
             Self::Build { rebuild: false } => text.confirm_build.clone(),
             Self::InstallDebugTool { package } => {
@@ -343,6 +349,28 @@ pub(super) fn execute_pending_confirmation<B: ratatui::backend::Backend + Write>
             )?;
         }
         PendingConfirmation::SaveConfig(_) => unreachable!(),
+        PendingConfirmation::GenerateEditor => {
+            let Some(project) = dashboard.as_ref() else {
+                return Ok(());
+            };
+            let body = match rospm_core::editor::generate(&project.manifest, None) {
+                Ok(report) => report
+                    .messages()
+                    .chain(report.warnings.iter().cloned())
+                    .map(|message| message.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Err(error) => error.to_string(),
+            };
+            *install_page = Some(InstallPage::Detail {
+                title: text.config.get("editor_generate").to_owned(),
+                body,
+                return_to_ros: false,
+            });
+            *scroll = 0;
+            *focused_row = None;
+            return Ok(());
+        }
         PendingConfirmation::RecoverProject { path, conda } => {
             let root = path.parent().unwrap_or_else(|| Path::new("."));
             let recovered = lock_project(root, text).and_then(|lease| {

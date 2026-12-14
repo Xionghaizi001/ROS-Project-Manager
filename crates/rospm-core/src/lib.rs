@@ -23,6 +23,7 @@ pub mod conda;
 pub mod confirmation;
 pub mod debver;
 pub mod diagnostic;
+pub mod editor;
 pub mod error;
 pub mod execution;
 pub mod introspect;

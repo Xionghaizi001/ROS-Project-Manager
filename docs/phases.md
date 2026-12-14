@@ -52,10 +52,10 @@
 
 ## Phase 6 — 编辑器集成与打磨
 
-状态：**未开始**。`editor` 返回 NotImplemented(P6)。
+状态：**进行中**。`rospm editor` 支持 VS Code 和 CLion。
 
-- [ ] 生成 `.vscode/settings.json`、`c_cpp_properties.json`、`launch.json`。
-- [ ] CLion 走 `compile_commands.json`。
+- [x] 生成 `.vscode/settings.json`、`c_cpp_properties.json`、`launch.json`。
+- [x] CLion 导入 `.rospm/editor/compile_commands.json`。首次构建前按源码生成基础索引，之后可同步 colcon 的实际编译命令。
 - [ ] devcontainer 复用未来 Docker 提供者产物。
 - [ ] shell 补全、`doctor` 扩展自检、基于 Phase 3.6 扩展诊断规则与提示、文档站。
 
